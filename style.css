@@ -1,6 +1,6 @@
 /* Amortentia — отношения. Дизайн Smoked Glass (концепт подруги): дымчатое стекло, приглушённые тона,
    акценты пепельно-розовые. Окно и строка в чате — по концепту; меню расширений — в стиле таверны.
-   На телефоне окно занимает весь экран, пара перестраивается (аватары рядом, стадия под ними), всё в одну колонку. */
+   На телефоне окно — карточка с отступами со всех сторон, пара перестраивается (аватары рядом, стадия под ними), всё в одну колонку. */
 
 /* ═══ Общее ═══ */
 .rl-root {
@@ -75,7 +75,7 @@
 .rl-trend.rl-up { color: var(--am-positive); }
 .rl-trend.rl-down { color: var(--am-negative); }
 @keyframes rl-pulse { 50% { opacity: 0.35; } }
-/* узкий экран: погода уходит (она есть в окне), чувству — больше места; строка никогда не переносится */
+/* узкий экран: напряжение уходит (она есть в окне), чувству — больше места; строка никогда не переносится */
 @media (max-width: 420px) {
     .rl-line { gap: 6px; padding: 8px 10px; }
     .rl-line-w { display: none; }
@@ -206,7 +206,12 @@
 
 /* сейчас */
 .am-now-card { display: flex; flex-direction: column; min-height: 220px; }
-.am-now-feeling { margin: 9px 0 6px; font-size: 19px; line-height: 1.4; font-weight: 590; letter-spacing: -0.018em; color: #f0e4ea; }
+.am-now-label { margin-top: 4px; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 700; color: #a99fa9; }
+.am-now-label-2 { margin-top: 14px; }
+.am-now-between { margin-top: 5px; font-size: 13px; line-height: 1.55; color: #ddd3dc; }
+.am-theme .am-now-label { color: var(--t-muted); }
+.am-theme .am-now-between { color: var(--t-text); }
+.am-now-feeling { margin: 5px 0 6px; font-size: 19px; line-height: 1.4; font-weight: 590; letter-spacing: -0.018em; color: #f0e4ea; }
 .am-now-reason { font-size: 12px; line-height: 1.65; color: #c1b7c3; }
 .am-now-divider { height: 1px; background: #ffffff18; margin: 18px 0 12px; }
 .am-now-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 11px; }
@@ -321,11 +326,32 @@
 .am-ping.rl-bad { color: var(--am-negative); }
 .am-settings-note { margin-top: 11px; font-size: 11px; line-height: 1.6; color: #b1a5b0; }
 
-/* помощь */
+/* значки «Помощь» и «Настройки»: открытый раздел подсвечен */
+.am-toggle-btn[aria-pressed="true"] { color: var(--am-primary); background: var(--am-primary-soft); border-color: rgba(232, 198, 207, 0.22); }
+.am-tab[hidden] { display: none !important; }
+
+/* помощь — только журнал */
 .am-help { display: flex; flex-direction: column; gap: 12px; }
 .am-help-title { margin: 0 0 5px; font-size: 14px; font-weight: 630; color: var(--am-text); }
 .am-help-text { margin: 0 0 11px; font-size: 12px; color: #bdb3be; }
-.am-help .am-secondary { margin-top: 2px; }
+.am-opt { display: flex; align-items: flex-start; gap: 10px; margin: 2px 0 14px; padding: 10px 12px; border-radius: var(--am-radius-sm); border: 1px solid var(--am-stroke); background: rgba(255, 255, 255, 0.025); cursor: pointer; }
+.am-opt:hover { background: var(--am-card-hover); }
+.am-opt > input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.am-box {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; margin-top: 1px; border-radius: 5px;
+    border: 1.5px solid #8f8794; background: transparent; color: transparent; font-size: 10px;
+    transition: background var(--am-speed), border-color var(--am-speed), color var(--am-speed);
+}
+.am-opt > input:checked + .am-box { background: var(--am-primary); border-color: var(--am-primary); color: #2a2227; }
+.am-opt > input:focus-visible + .am-box { outline: 2px solid var(--am-primary-strong); outline-offset: 2px; }
+.am-opt-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.am-opt-name { font-size: 13px; color: #e3dce4; }
+.am-opt-desc { font-size: 11px; line-height: 1.5; color: #a6a0aa; }
+.am-help-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.am-quiet > i { color: #9c949e; }
+.am-help-meta { margin-top: 10px; font-size: 11px; color: #c7a9b2; }
+.am-help-note { margin-top: 4px; font-size: 10px; line-height: 1.5; color: #8f8794; }
 
 /* ═══ Вид «тема таверны» (кнопка с полукругом в шапке окна) ═══
    Цвета, шрифт, размытие и тени — из темы таверны, акцент остаётся пепельно-розовым.
@@ -428,6 +454,14 @@
 #amortentia-window.am-theme .am-modal select.am-select { background-color: color-mix(in srgb, var(--tf) 8%, var(--t-panel)) !important; border-color: var(--t-line) !important; color: var(--tf) !important; }
 #amortentia-window.am-theme .am-modal select.am-select option { background-color: var(--t-panel) !important; color: var(--tf) !important; }
 
+.am-theme .am-opt { background: var(--t-soft); border-color: var(--t-line); }
+.am-theme .am-opt:hover { background: var(--t-soft-2); }
+.am-theme .am-box { border-color: var(--t-muted); }
+.am-theme .am-opt-name { color: var(--tf); }
+.am-theme .am-opt-desc, .am-theme .am-help-note { color: var(--t-muted); }
+.am-theme .am-help-meta { color: var(--t-acc-text); }
+.am-theme .am-toggle-btn[aria-pressed="true"] { color: var(--t-acc-text); border-color: color-mix(in srgb, var(--am-primary) 30%, transparent); }
+
 /* кнопка вида в шапке: в режиме темы подсвечена акцентом */
 .am-look-btn[aria-pressed="true"] { color: var(--am-primary); }
 .am-theme .am-look-btn[aria-pressed="true"] { color: var(--t-acc-text); }
@@ -456,6 +490,8 @@
 .rl-seg button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rl-seg button.rl-on { background: var(--rl-acc); color: #2a2227; font-weight: 700; }
 .rl-set-note { color: var(--rl-mute); font-size: 0.84em; line-height: 1.35; }
+.rl-set-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.rl-set-btns .rl-btn { flex: 1 1 160px; }
 .rl-root .rl-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin: 0; padding: 5px 14px; width: auto; white-space: nowrap; border-radius: 999px; }
 .rl-root .rl-wide { width: 100%; margin-top: 8px; }
 .rl-root .rl-wide-btn { width: 100%; }
@@ -472,16 +508,19 @@
 
 /* ═══ Планшет и узкое окно ═══ */
 @media (max-width: 720px) {
-    /* окно — на весь экран, как отдельный экран приложения; стекло остаётся */
-    .am-overlay { padding: 0; align-items: stretch; }
+    /* окно — плавающая карточка с отступами со всех сторон (как окна в таверне), вокруг виден затемнённый чат */
+    .am-overlay {
+        align-items: stretch;
+        padding: calc(20px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
+    }
     .am-modal {
         width: 100%; height: 100%; min-height: 0;
-        border-radius: 0; border: 0; border-top: 1px solid #ffffff24;
+        border-radius: 18px;
         -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
     }
-    .am-head { padding: calc(12px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) 0 calc(14px + env(safe-area-inset-left, 0px)); }
-    .am-content { padding: 14px calc(12px + env(safe-area-inset-right, 0px)) 18px calc(12px + env(safe-area-inset-left, 0px)); }
-    .am-foot { padding: 10px calc(12px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
+    .am-head { padding: 13px 14px 0; }
+    .am-content { padding: 12px 12px 16px; }
+    .am-foot { padding: 10px 12px; }
     .am-two-cols { grid-template-columns: 1fr; }
     .am-pair-hero { padding: 14px 15px 12px; }
     .am-pair-lineup { grid-template-columns: minmax(70px, 1fr) minmax(125px, 1.6fr) minmax(70px, 1fr); }
@@ -521,7 +560,9 @@
     .am-primary { padding: 10px 14px; }
 }
 @media (max-width: 390px) {
-    .am-head-top { gap: 8px; }
+    .am-overlay { padding: calc(18px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(18px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
+    .am-head-top { gap: 4px; }
+    .am-subtle { width: 36px; height: 36px; }
     .am-brand { font-size: 17px; }
     .am-tab { font-size: 12px; }
     .am-pair-hero { padding: 13px 11px 11px; }

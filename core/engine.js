@@ -1,11 +1,11 @@
 /*
- * Движок отношений {{char}} и {{user}}: стадии, шкалы, вехи, «погода», разбор ответа помощника.
+ * Движок отношений {{char}} и {{user}}: стадии, шкалы, вехи, напряжение, разбор ответа помощника.
  * Чистые функции над обычным JSON — ничего не импортирует, проверяется в Node (tests/engine.test.mjs).
  *
  * Две оси карты отношений:
  *   close — близость: доверие, «свой человек»   (−100 вражда … 100 родные)
  *   attr  — влечение: тяга, романтика           (0 … 100)
- * И погода — напряжение между ними (0 ясно … 100 буря): обиды копятся и сами стихают, если их не подпитывать.
+ * И напряжение между ними (0 — без напряжения … 100 — на грани разрыва): обиды копятся и сами стихают, если их не подпитывать.
  * Помощник присылает СДВИГИ за ход; движок режет их потолком. Стадия меняется, только когда выполнены её условия:
  * обе оси и нужные вехи.
  */
@@ -15,7 +15,7 @@
 export const AXES = {
     close: { label: 'Близость', min: -100, max: 100, up: 6, down: 12 },
     attr: { label: 'Влечение', min: 0, max: 100, up: 6, down: 12 },
-    tension: { label: 'Погода', min: 0, max: 100, up: 20, down: 15, calm: 3 },
+    tension: { label: 'Напряжение', min: 0, max: 100, up: 20, down: 15, calm: 3 },
 };
 
 export const MILESTONES = {
@@ -47,35 +47,42 @@ export const APART = { id: 'apart', label: 'Разошлись', icon: 'fa-heart
 export const STAGE = Object.fromEntries([...STAGES, APART].map(s => [s.id, s]));
 export const orderOf = id => STAGES.findIndex(s => s.id === id);
 
-/** Погода между ними — по напряжению */
+/** Напряжение между ними — простыми словами, без метафор (id остались прежние: на них завязаны записи и тесты) */
 export const WEATHER = [
-    { max: 9, id: 'clear', label: 'ясно', en: 'calm', icon: 'fa-sun' },
-    { max: 29, id: 'cloudy', label: 'облачно', en: 'slight friction', icon: 'fa-cloud' },
-    { max: 49, id: 'windy', label: 'ветрено', en: 'resentment', icon: 'fa-wind' },
-    { max: 69, id: 'storm', label: 'гроза', en: 'open conflict', icon: 'fa-cloud-bolt' },
-    { max: 100, id: 'tempest', label: 'буря', en: 'on the verge of breaking', icon: 'fa-tornado' },
+    { max: 9, id: 'clear', label: 'спокойно', en: 'calm', icon: 'fa-check' },
+    { max: 29, id: 'cloudy', label: 'лёгкое недопонимание', en: 'slight friction', icon: 'fa-minus' },
+    { max: 49, id: 'windy', label: 'обида', en: 'resentment', icon: 'fa-face-frown' },
+    { max: 69, id: 'storm', label: 'ссора', en: 'open conflict', icon: 'fa-bolt' },
+    { max: 100, id: 'tempest', label: 'на грани разрыва', en: 'on the verge of breaking', icon: 'fa-heart-crack' },
 ];
 export const weatherOf = v => WEATHER.find(w => v <= w.max) || WEATHER[WEATHER.length - 1];
 
-/** Оси словами — их же видит основная модель (слова модели понимают лучше чисел) */
+/** Оси словами для окна: просто и без повтора названия шкалы («Близость — близко» нельзя) */
 export function closeWord(v) {
-    if (v <= -60) return 'вражда';
+    if (v <= -60) return 'враждуют';
     if (v <= -25) return 'неприязнь';
     if (v < 0) return 'холодно';
-    if (v < 15) return 'ровно';
+    if (v < 15) return 'нейтрально';
     if (v < 35) return 'тепло';
-    if (v < 60) return 'близко';
-    if (v < 80) return 'очень близко';
-    return 'родные люди';
+    if (v < 60) return 'доверяет ей';
+    if (v < 80) return 'глубоко доверяет';
+    return 'родной человек';
 }
 export function attrWord(v) {
     if (v < 10) return 'не тянет';
     if (v < 30) return 'интерес';
     if (v < 50) return 'нравится';
     if (v < 70) return 'влюблён';
-    if (v < 90) return 'сильное чувство';
-    return 'без ума';
+    if (v < 90) return 'сильно влюблён';
+    return 'глубоко влюблён';
 }
+
+/**
+ * Пометки помощника и основной модели — только человеческие чувства. Собственничество, «инстинкты», животное
+ * поведение отбрасываем, даже если модель их написала: вместо них остаётся прежняя пометка.
+ */
+const NOT_HUMAN = /собственни|присво|хищн|звер|животн|инстинкт|самец|самк|территори|помет(ить|ил)|добыч|первобытн|альф[аы](?![а-яё])|(^|[\s,(«"])(моя|моё|мой)([\s,.!»")]|$)|(её|ее)\s+сво(ей|ю)|possess|predat|feral|prey|claim|mine\b/i;
+export const isHumanNote = t => !!String(t || '').trim() && !NOT_HUMAN.test(String(t));
 
 /** То же по-английски — для промптов (промпты на английском, вывод на русском) */
 export function closeWordEn(v) {
@@ -123,6 +130,7 @@ export function createState() {
         close: 0, attr: 0, tension: 0,
         path: [],            // последние точки на карте: [[close, attr], …]
         feeling: '', cause: '',
+        between: '',         // что сейчас между ними — одной простой фразой
         milestones: {},      // id → номер хода
         events: [],          // [{ turn, sign, text, why }]
         last: null,          // что изменил последний прочитанный ответ
@@ -162,9 +170,9 @@ const withWhy = v => { const i = v.indexOf('|'); return i < 0 ? [v.trim(), ''] :
 const numberIn = v => { const m = String(v).replace(/[−–]/g, '-').match(/[-+]?\d+(?:[.,]\d+)?/); return m ? Number(m[0].replace(',', '.')) : null; };
 const signIn = v => (/^\s*(\+|plus|плюс)/i.test(v) ? 1 : /^\s*(-|−|–|minus|минус)/i.test(v) ? -1 : 0);
 
-/** Секция CORE → { stage, close, attr, tension, feeling, cause, events, milestones } */
+/** Секция CORE → { stage, close, attr, tension, feeling, cause, between, events, milestones } */
 export function parseCore(lines) {
-    const core = { stage: null, close: null, attr: null, tension: null, feeling: '', cause: '', events: [], milestones: [] };
+    const core = { stage: null, close: null, attr: null, tension: null, feeling: '', cause: '', between: '', events: [], milestones: [] };
     for (const line of lines || []) {
         const [key, val] = kv(line);
         if (!key) continue;
@@ -179,6 +187,8 @@ export function parseCore(lines) {
             const [f, c] = withWhy(val);
             core.feeling = f.replace(/^["«]|["»]$/g, '');
             core.cause = c;
+        } else if (key === 'between') {
+            core.between = val.replace(/^["«]|["»]$/g, '').trim();
         } else if (key === 'event') {
             const parts = val.split('|').map(s => s.trim());
             const sign = signIn(parts[0]);
@@ -239,7 +249,7 @@ export function nextProgress(state) {
  * first — первое чтение: значения абсолютные, стадия любая, вехи нижних стадий считаются пройденными.
  * tag — скрытая строка основной модели { feeling, cause }: чувство берём у неё.
  * span — сколько ответов охватывает это чтение (помощник читает раз в несколько ответов):
- *        во столько раз шире потолок сдвига и столько раз стихает погода.
+ *        во столько раз шире потолок сдвига и столько раз стихает напряжение.
  */
 export function applyTurn(prev, core, { first = false, tag = null, span = 1 } = {}) {
     span = Math.max(1, Math.min(10, Math.round(span) || 1));
@@ -293,11 +303,14 @@ export function applyTurn(prev, core, { first = false, tag = null, span = 1 } = 
         }
     }
 
-    const feeling = String(tag?.feeling || core.feeling || '').trim();
-    if (feeling) {
-        s.feeling = feeling.slice(0, 80);
-        s.cause = String(tag?.feeling ? tag.cause || '' : core.cause || '').slice(0, 140);
+    // чувство: из скрытой строки основной модели, иначе от помощника; «собственничество» и т. п. не берём
+    const fromTag = isHumanNote(tag?.feeling) && isHumanNote(tag?.cause || 'ок');
+    const fromCore = isHumanNote(core.feeling);
+    if (fromTag || fromCore) {
+        s.feeling = String(fromTag ? tag.feeling : core.feeling).trim().slice(0, 80);
+        s.cause = String(fromTag ? tag.cause || '' : core.cause || '').slice(0, 140);
     }
+    if (isHumanNote(core.between)) s.between = core.between.slice(0, 180);
 
     const events = (core.events || []).slice(0, 5).map(e => ({ turn, sign: e.sign, text: String(e.text).slice(0, 200), why: String(e.why || '').slice(0, 200) }));
     s.events = [...(s.events || []), ...events].slice(-MAX_EVENTS);

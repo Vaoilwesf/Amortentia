@@ -1,17 +1,20 @@
 /*
- * «У меня проблема!» — файл для разработчика (как в Hearthtide): версии, настройки, модели, как прошли чтения
- * помощника, ошибки и записи расширения.
- * Чего в нём НЕТ: переписки, карточки, персоны, лорбука, текста ответов помощника (только их устройство: какие
- * секции и ключи пришли, сдвиги числами), ключей и токенов, ссылок и адресов, названий профилей.
- * Имена персонажа и твоё заменены на {{char}} и {{user}}. Перед сохранением весь текст проходит scrub().
+ * «У меня проблема!» — файл для разработчика (как в Hearthtide): версии, браузер и экран, настройки, модели,
+ * другие включённые расширения, как прошли чтения помощника, ошибки и записи расширения.
+ * Обычный журнал: НЕТ переписки, карточки, персоны, лорбука, текста ответов помощника (только их устройство),
+ * ключей и токенов, ссылок и адресов, названий профилей.
+ * Подробный (галочка «Подробно»): плюс история чата, три последних запроса к помощнику и его ответы целиком,
+ * скрытый блок для основной модели, записи отношений по ответам — чтобы разобрать, что именно пошло не так.
+ * В обоих: ключи, ссылки, адреса, пути и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.
  */
-import { ID, TITLE, VERSION, ctx } from './const.js';
-import { logNotes } from './log.js';
+import { ID, TITLE, VERSION, ctx, shortName } from './const.js';
+import { clearLog, logNotes } from './log.js';
 import { allModules } from './modules.js';
 import { settings } from './settings.js';
 import { STAGE, weatherOf } from './engine.js';
-import { readHistory } from './reader.js';
-import { isOpening, lastBotIndex, lastReadBefore, recordOf, repliesSince, stateNow } from './store.js';
+import { clearReadHistory, readExchanges, readHistory } from './reader.js';
+import { lastPrompts } from './prompt.js';
+import { isNarration, isOpening, lastBotIndex, lastReadBefore, recordOf, repliesSince, stateNow } from './store.js';
 import { readTag } from './tag.js';
 
 // #region Чистка
@@ -34,7 +37,7 @@ export function scrub(text, { names = [], profiles = [] } = {}) {
     // ссылки, почта, адреса, пути
     s = s.replace(/\b(?:https?|wss?|ftp):\/\/[^\s"'<>)\]]+/gi, '[ссылка]');
     s = s.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[почта]');
-    s = s.replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '[адрес]');
+    s = s.replace(/(?<![\/\w.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '[адрес]');   // не версии вроде Chrome/131.0.0.0
     s = s.replace(/\b(?:[a-z0-9-]+\.)+(?:com|net|org|ru|my|io|ai|dev|app|xyz|me|co|su|ua|kz|by|de|uk|info|pro|cc|gg|tv|site|online|cloud|tech|link|top)\b(?::\d+)?/gi, '[адрес]');
     s = s.replace(/\blocalhost(?::\d+)?\b/gi, '[адрес]');
     s = s.replace(/[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\\\s]+/gi, '[путь]');
@@ -42,9 +45,12 @@ export function scrub(text, { names = [], profiles = [] } = {}) {
     // названия профилей и имена — длинные первыми
     for (const p of [...profiles].filter(Boolean).sort((a, b) => b.length - a.length)) s = s.replace(new RegExp(esc(p), 'gi'), '[профиль]');
     for (const [name, to] of [...names].filter(([n]) => n && n.length >= 2).sort((a, b) => b[0].length - a[0].length)) {
-        s = s.replace(new RegExp(`(?<![\\p{L}\\d])${esc(name)}(?![\\p{L}\\d])`, 'giu'), to);
+        // русские имена — и в падежах: «Нина» → «Нины», «Нине», «Ниной»
+        const cyr = /[а-яё]$/i.test(name) && name.length >= 4;
+        const body = cyr ? `${esc(name.slice(0, -1))}\\p{L}{0,3}` : esc(name);
+        s = s.replace(new RegExp(`(?<![\\p{L}\\d])${body}(?![\\p{L}\\d])`, 'giu'), to);
     }
-    return s;
+    return s.replace(/\{\{(char|user)\}\}(?:\s+\{\{\1\}\})+/g, '{{$1}}');   // «Алексей Иванов» по словам → один {{char}}
 }
 
 /** Имена для замены: полное имя и каждое его слово от 3 букв */
@@ -53,8 +59,8 @@ function nameMap() {
     const out = [];
     for (const [full, to] of [[c.name2, '{{char}}'], [c.name1, '{{user}}']]) {
         if (!full) continue;
-        out.push([full, to]);
-        for (const w of String(full).split(/[\s,.-]+/)) if (w.length >= 3) out.push([w, to]);
+        out.push([full, to], [shortName(full), to]);
+        for (const w of String(full).split(/[\s,.-]+/)) if (w.length >= 3 && /\p{L}/u.test(w)) out.push([w, to]);   // «1850» из «… РИ 1850» — не имя
     }
     return out;
 }
@@ -73,7 +79,32 @@ async function stVersion() {
     try { const r = await fetch('/version'); const j = await r.json(); return j.pkgVersion || j.agent || '—'; } catch (e) { return '—'; }
 }
 
-export async function buildReport() {
+/** Другие включённые сторонние расширения — по названию из их manifest.json (конфликты видно сразу) */
+async function otherExtensions() {
+    try {
+        const ext = await import('../../../../extensions.js');
+        const off = new Set(ext.extension_settings?.disabledExtensions || []);
+        const list = (ext.extensionNames || []).filter(n => n.startsWith('third-party/') && !off.has(n) && !/\/Amortentia$/i.test(n));
+        const named = await Promise.all(list.map(async n => {
+            try { const m = await (await fetch(`/scripts/extensions/${n}/manifest.json`)).json(); return `${m.display_name || n.slice(12)}${m.version ? ` ${m.version}` : ''}`; } catch (e) { return n.slice(12); }
+        }));
+        return named.sort((a, b) => a.localeCompare(b));
+    } catch (e) { return null; }
+}
+
+const cutText = (t, n) => { const x = String(t ?? '').trim(); return x.length > n ? `${x.slice(0, n)} …(ещё ${x.length - n} симв.)` : x; };
+const indent = t => String(t).split('\n').map(l => `    ${l}`).join('\n');
+
+/** Сколько всего в журнале: для подписи у кнопки */
+export const journalSize = () => ({ notes: logNotes().length, reads: readHistory().length });
+
+/** «Очистить журнал»: записи, чтения и сохранённые запросы — чтобы следующий файл был только про новую проблему */
+export function clearJournal() {
+    clearLog();
+    clearReadHistory();
+}
+
+export async function buildReport({ detail = settings().reportDetail } = {}) {
     const c = ctx();
     const s = settings();
     const cm = c.extensionSettings?.connectionManager;
@@ -85,7 +116,9 @@ export async function buildReport() {
     add(`${TITLE} (${ID}) — журнал для разработчика`,
         `Создан: ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
         `Версия расширения: ${VERSION} · SillyTavern: ${await stVersion()}`,
-        'Здесь нет переписки, карточки, персоны, лорбука, текста ответов помощника, ключей, ссылок и названий профилей. Имена заменены на {{char}} и {{user}}.',
+        `Журнал: ${detail ? 'ПОДРОБНЫЙ — с историей чата и запросами к помощнику целиком' : 'обычный — без переписки, карточки, персоны и текста ответов помощника'}. Ключи, ссылки, адреса и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.`,
+        `Браузер: ${navigator.userAgent}`,
+        `Экран: ${innerWidth}×${innerHeight}, масштаб ${devicePixelRatio || 1}${matchMedia?.('(pointer: coarse)').matches ? ', сенсорный' : ''} · вид окна: ${s.look === 'theme' ? 'тема таверны' : 'Smoked Glass'}`,
         '');
 
     add('[Настройки]',
@@ -94,6 +127,9 @@ export async function buildReport() {
         `помощник: ${s.profile === 'auto' ? 'текущий профиль таверны' : 'выбран свой профиль'} · ${profileInfo(s.profile === 'auto' ? cm?.selectedProfile : s.profile) || 'без профиля Connection Manager (текущее подключение)'}`,
         `основная модель чата: ${profileInfo(cm?.selectedProfile) || 'без профиля'} · mainApi ${c.mainApi || '—'}`,
         '');
+
+    const others = await otherExtensions();
+    add('[Другие включённые расширения]', others ? (others.join(', ') || 'нет') : 'не удалось узнать', '');
 
     const chat = c.chat || [];
     const last = lastBotIndex();
@@ -128,6 +164,46 @@ export async function buildReport() {
     const notes = logNotes();
     if (!notes.length) add('пусто');
     for (const n of notes) add(`${n.time} ${n.kind === 'error' ? 'ОШИБКА ' : n.kind === 'warn' ? 'внимание ' : ''}${n.text}`);
+
+    if (detail) {
+        add('', '════════ ПОДРОБНО ════════', '');
+
+        const sent = lastPrompts();
+        add('[Скрытый блок для основной модели — как ушёл последним]', sent.state ? indent(sent.state) : 'пусто', '',
+            '[Правило скрытой строки]', sent.rule ? indent(sent.rule) : 'пусто', '');
+
+        add('[Записи отношений по ответам] (номер · стадия · близость/влечение/напряжение · вехи)');
+        const recs = chat.map((m, i) => ({ i, r: !m?.is_user && recordOf(m) })).filter(x => x.r);
+        if (!recs.length) add('нет');
+        for (const { i, r } of recs.slice(-20)) {
+            const st2 = r.state;
+            add(`#${i} · ${st2.stage} · ${st2.close}/${st2.attr}/${st2.tension} · ${Object.keys(st2.milestones || {}).join(', ') || '—'}${st2.last?.blocked ? ` · не пустили в ${st2.last.blocked.stage}` : ''}`);
+        }
+        add('');
+
+        if (st.ready && st.mods && Object.keys(st.mods).length) add('[Модули — их состояние]', indent(JSON.stringify(st.mods, null, 2)), '');
+
+        add('[Запросы к помощнику — три последних целиком, старые сверху]');
+        const ex = readExchanges();
+        if (!ex.length) add('с перезагрузки страницы запросов не было');
+        for (const e of ex) {
+            add(`── ${e.time} · ответ #${e.index} · ${e.model}${e.error ? ` · ошибка: ${e.error}` : ''}`);
+            for (const m of e.messages || []) add(`  <${m.role}>`, indent(cutText(m.content, 30000)));
+            add('  <ответ помощника>', e.text != null ? indent(cutText(e.text, 8000)) : '    — не пришёл —', '');
+        }
+
+        add('[История чата — последние 30 сообщений]');
+        const from = Math.max(0, chat.length - 30);
+        for (let i = from; i < chat.length; i++) {
+            const m = chat[i];
+            if (!m) continue;
+            const who = m.is_user ? '{{user}}' : isNarration(m) ? `вставка «${m.name || '?'}»` : '{{char}}';
+            const flags = [m.is_system && !isNarration(m) ? 'скрыто' : '', isOpening(i) && !m.is_user ? 'приветствие' : '', recordOf(m) ? 'прочитано' : '', (m.swipes?.length || 0) > 1 ? `свайп ${(m.swipe_id ?? 0) + 1}/${m.swipes.length}` : ''].filter(Boolean).join(', ');
+            const tag = !m.is_user ? readTag(m.mes) : null;
+            add(`── #${i} · ${who}${flags ? ` · ${flags}` : ''}${tag ? ` · скрытая строка: ${tag.feeling}${tag.cause ? ` | ${tag.cause}` : ''}` : ''}`,
+                indent(cutText(String(m.mes || '').replace(/<!--[\s\S]*?-->/g, '').trim(), 2500)), '');
+        }
+    }
 
     return scrub(lines.join('\n'), { names: nameMap(), profiles: (cm?.profiles || []).map(p => p.name) });
 }

@@ -183,3 +183,16 @@ test('«помирились» — только после расставани�
     p = applyTurn(p, core('[CORE]\nclose: +3\nmilestone: reconcile'));
     assert.ok(p.milestones.reconcile > 0);
 });
+
+test('«между ними» читается; «собственничество» и «инстинкты» не попадают в чувство', async () => {
+    const { isHumanNote } = await import('../core/engine.js');
+    let s = first('[CORE]\nstage: friends\nclose: 45\nattr: 35\nfeeling: доверие и нежность | разговор\nbetween: договорились встретиться вечером');
+    assert.equal(s.between, 'договорились встретиться вечером');
+    s = applyTurn(s, core('[CORE]\nclose: +1\nfeeling: игривое собственничество | шутка'));
+    assert.equal(s.feeling, 'доверие и нежность');                         // плохое не взяли — осталось прежнее
+    s = applyTurn(s, core('[CORE]\nclose: +1\nfeeling: ревность | шутка про плавки'), );
+    assert.equal(s.feeling, 'ревность');
+    s = applyTurn(s, core('[CORE]\nclose: +1\nfeeling: тревога | ссора'), { tag: { feeling: 'хищный интерес', cause: 'взгляд' } });
+    assert.equal(s.feeling, 'тревога');                                     // скрытая строка плохая — берём помощника
+    assert.ok(isHumanNote('Тепло и благодарность') && !isHumanNote('Она моя') && !isHumanNote('Он считает её своей'));
+});

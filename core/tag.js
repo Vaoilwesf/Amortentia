@@ -50,6 +50,6 @@ export function thinTagsText(prompt, rule) {
 /** Правило для основной модели: коротко, чтобы и недумающие модели выполняли */
 export function tagRule(charName, userName) {
     return `[Hidden line] Close every reply with one HTML comment the reader never sees:
-<!-- RL ${charName}'s feeling toward ${userName} now, 2-5 words | its cause, under 12 words -->
-Use the story's language. Nothing goes after it, and the story never refers to it.`;
+<!-- RL ${charName}'s feeling toward ${userName} now, 2-6 words | its cause, under 12 words -->
+Plain everyday words, as a friend would put it: no metaphors, no poetic wording. Name a human feeling (trust, tenderness, worry, hurt, attraction, jealousy, longing), never ownership or animal instinct. Use the story's language. Nothing goes after it, and the story never refers to it.`;
 }

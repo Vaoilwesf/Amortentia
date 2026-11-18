@@ -9,10 +9,11 @@
  *  3. Запись ложится на ответ по отпечатку текста → инфоблок, окно и следующий скрытый блок берут её оттуда.
  */
 import { ID, PROMPT_RULE, PROMPT_STATE, TITLE, ctx, shortName } from './core/const.js';
-import { log } from './core/log.js';
+import { catchErrors, log } from './core/log.js';
+import { isHumanNote } from './core/engine.js';
 import { isActive, onSettings, settings } from './core/settings.js';
 import { activeModules, allModules, call, modState, register } from './core/modules.js';
-import { buildInject, names } from './core/prompt.js';
+import { buildInject, names, rememberPrompts } from './core/prompt.js';
 import { readTag, tagRule, thinTags, thinTagsText } from './core/tag.js';
 import { failureOf, onReading, readReply, readingNow, repliesLeft, stopReading } from './core/reader.js';
 import { directActive } from './core/side.js';
@@ -38,6 +39,9 @@ let generating = false;
 
 // #region Промпт основной модели
 
+/** Скрытая строка годится, только если в ней человеческое чувство (без «собственничества» и «инстинктов») */
+const humanTag = t => (t && isHumanNote(t.feeling) && isHumanNote(t.cause || 'ок') ? t : null);
+
 const rule = () => tagRule(shortName(ctx().name2), shortName(ctx().name1));
 
 function inject() {
@@ -45,14 +49,17 @@ function inject() {
     if (!isActive()) {
         c.setExtensionPrompt(PROMPT_STATE, '', IN_CHAT, STATE_DEPTH, false, AS_SYSTEM);
         c.setExtensionPrompt(PROMPT_RULE, '', IN_CHAT, RULE_DEPTH, false, AS_SYSTEM);
+        rememberPrompts('', '');
         return;
     }
     const state = genState ?? stateNow();
     const [cn, un] = [shortName(c.name2), shortName(c.name1)];
     const modLines = activeModules().map(m => names(call(m, 'inject', { state, mod: modState(state, m) }, '') || '', cn, un));
     // scan = false: лорбук не срабатывает на наши слова
-    c.setExtensionPrompt(PROMPT_STATE, buildInject(state, cn, un, modLines), IN_CHAT, STATE_DEPTH, false, AS_SYSTEM);
-    c.setExtensionPrompt(PROMPT_RULE, rule(), IN_CHAT, RULE_DEPTH, false, AS_SYSTEM);
+    const text = buildInject(state, cn, un, modLines), tagText = rule();
+    c.setExtensionPrompt(PROMPT_STATE, text, IN_CHAT, STATE_DEPTH, false, AS_SYSTEM);
+    c.setExtensionPrompt(PROMPT_RULE, tagText, IN_CHAT, RULE_DEPTH, false, AS_SYSTEM);
+    rememberPrompts(text, tagText);
 }
 
 /** Старые скрытые строки из истории промпта убираем, две последние оставляем как образец */
@@ -82,7 +89,7 @@ function viewAt(index) {
             error: failureOf(index),
             unread: !rec && state.ready,
             next: rec ? 0 : repliesLeft(index),          // между чтениями: сколько ответов до следующего
-            live: rec ? null : readTag(msg.mes),         // свежее чувство из скрытой строки — бесплатно, без помощника
+            live: rec ? null : humanTag(readTag(msg.mes)),   // свежее чувство из скрытой строки — бесплатно, без помощника
             char: ctx().name2,
         },
     };
@@ -218,6 +225,7 @@ function registerCommand() {
 // #endregion
 
 function init() {
+    catchErrors();
     settings();
     setBlockSource(viewAt);
     setWindowSource(viewForWindow);

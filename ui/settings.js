@@ -6,7 +6,7 @@ import { ICON, ID, TITLE, esc, icon } from '../core/const.js';
 import { DEPTHS, EVERY, POSITIONS, onSettings, setSetting, settings } from '../core/settings.js';
 import { allModules } from '../core/modules.js';
 import { listProfiles, resolveProfile, sendSide, reasonOf } from '../core/side.js';
-import { downloadReport } from '../core/report.js';
+import { clearJournal, downloadReport } from '../core/report.js';
 
 export function formHtml(where) {
     const s = settings();
@@ -54,8 +54,12 @@ export function formHtml(where) {
         </section>` : ''}
         <section class="rl-set-sec">
             <div class="rl-set-title">${icon('fa-life-ring')}Помощь</div>
-            <button type="button" class="menu_button rl-btn rl-wide-btn" data-rl-set="report">${icon('fa-triangle-exclamation')}У меня проблема!</button>
-            <small class="rl-set-note">Скачается файл для разработчика: настройки, модели, как прошли чтения, ошибки. Переписки, карточек, ключей, ссылок и названий профилей в нём нет, имена заменены на {{char}} и {{user}} — файл можно открыть и проверить.</small>
+            <label class="checkbox_label rl-check-label"><input type="checkbox" data-set="reportDetail" ${s.reportDetail ? 'checked' : ''}><span>Подробно — с историей чата и запросами к помощнику</span></label>
+            <div class="rl-set-btns">
+                <button type="button" class="menu_button rl-btn" data-rl-set="report">${icon('fa-triangle-exclamation')}У меня проблема!</button>
+                <button type="button" class="menu_button rl-btn" data-rl-set="clear">${icon('fa-broom')}Очистить журнал</button>
+            </div>
+            <small class="rl-set-note">Скачается файл для разработчика: настройки, модели, как прошли чтения, ошибки. Ключей, ссылок и названий профилей в нём нет, имена заменены на {{char}} и {{user}}. С галочкой «Подробно» в файл попадёт и текст ролевой.</small>
         </section>
     </div>`;
 }
@@ -95,6 +99,7 @@ export function bindForm(root) {
         const el = e.target;
         if (el.dataset.set === 'enabled') setSetting('enabled', el.checked);
         else if (el.dataset.set === 'showBlock') setSetting('showBlock', el.checked);
+        else if (el.dataset.set === 'reportDetail') setSetting('reportDetail', el.checked);
         else if (el.dataset.set === 'profile') setSetting('profile', el.value);
         else if (el.dataset.mod) setSetting('modules', { ...settings().modules, [el.dataset.mod]: el.checked });
     });
@@ -109,6 +114,7 @@ export function bindForm(root) {
         else if (act?.dataset.rlSet === 'refresh') fillProfiles(root);
         else if (act?.dataset.rlSet === 'ping') ping(root);
         else if (act?.dataset.rlSet === 'report') downloadReport().catch(err => console.error('[Amortentia] журнал не собрался', err));
+        else if (act?.dataset.rlSet === 'clear') { clearJournal(); window.toastr?.info?.('Журнал очищен', 'Амортенция'); }
     });
 }
 
@@ -120,6 +126,8 @@ export function syncForm(root) {
     root.querySelectorAll('[data-depth]').forEach(b => { const on = Number(b.dataset.depth) === Number(s.depth); b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     const en = root.querySelector('[data-set="enabled"]');
     if (en) en.checked = !!s.enabled;
+    const rd = root.querySelector('[data-set="reportDetail"]');
+    if (rd) rd.checked = !!s.reportDetail;
     const sb = root.querySelector('[data-set="showBlock"]');
     if (sb) sb.checked = !!s.showBlock;
     root.querySelectorAll('.rl-pos-row').forEach(r => { r.hidden = !s.showBlock; });
@@ -144,7 +152,7 @@ export function winSettingsHtml() {
         <div class="am-set-title">Основное</div>
         <div class="am-card am-set-card">
             ${setRow('Включить расширение', 'Отношения, скрытые заметки для основной модели и чтения помощника.', toggle('enabled', !!s.enabled, 'Включить расширение'))}
-            ${setRow('Инфоблок в чате', 'Короткая строка со стадией, чувством, погодой и трендом.', toggle('showBlock', !!s.showBlock, 'Инфоблок в чате'))}
+            ${setRow('Инфоблок в чате', 'Короткая строка со стадией, чувством, напряжением и трендом.', toggle('showBlock', !!s.showBlock, 'Инфоблок в чате'))}
             ${setRow('Расположение инфоблока', 'Относительно последнего ответа персонажа.', sel('position', 'Расположение инфоблока', POSITIONS.map(([v, t]) => [v, t[0].toUpperCase() + t.slice(1)]), s.position), true)}
         </div>
         <div class="am-set-title">Помощник</div>

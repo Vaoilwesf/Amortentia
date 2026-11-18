@@ -17,6 +17,9 @@ import { isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, printOf
 let job = null;                 // { index, ctl }
 const history = [];             // последние чтения — для «У меня проблема!» (без текста, только устройство)
 export const readHistory = () => history.slice();
+const exchanges = [];           // три последних запроса к помощнику целиком — только для подробного журнала
+export const readExchanges = () => exchanges.slice();
+export function clearReadHistory() { history.length = 0; exchanges.length = 0; }
 function remember(entry) {
     const d = new Date();
     entry.time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
@@ -84,6 +87,7 @@ export function readReply(index, { again = false } = {}) {
             failed.set(index, why);
             log.error(`ответ #${index}: ${why}`);
             if (mine.entry) { mine.entry.ok = false; mine.entry.error = why; }
+            if (mine.exchange) mine.exchange.error = why;
         })
         .finally(() => { if (job === mine) { job = null; ping(); } });
 }
@@ -123,8 +127,13 @@ async function run(index, signal, mine = {}) {
     const entry = { index, first, span, notes: notes.length, model, ok: false, error: '', ms: null, len: null, shape: '' };
     mine.entry = entry;
     remember(entry);
+    const exchange = { time: entry.time, index, model, messages, text: null, error: '' };
+    mine.exchange = exchange;
+    exchanges.push(exchange);
+    if (exchanges.length > 3) exchanges.shift();
     const t0 = Date.now();
     const text = await sendSide(profile, messages, signal);
+    exchange.text = text;
     entry.ms = Date.now() - t0;
     entry.len = text.length;
     if (signal.aborted) { entry.error = 'отменено'; return; }

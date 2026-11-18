@@ -7,6 +7,11 @@
 import { AXES, MILESTONES, STAGE, STAGES, attrWordEn, closeWordEn, conditions, nextStage, weatherOf } from './engine.js';
 
 /** {{char}} и {{user}} в текстах модулей → имена */
+/** Что последним ушло основной модели — для подробного журнала */
+const sent = { state: '', rule: '' };
+export const rememberPrompts = (state, rule) => { sent.state = state; sent.rule = rule; };
+export const lastPrompts = () => ({ ...sent });
+
 export const names = (t, char, user) => String(t).replace(/\{\{char\}\}/gi, char).replace(/\{\{user\}\}/gi, user);
 
 const STAGE_EN = {
@@ -25,9 +30,10 @@ export function buildInject(state, char, user, modLines = []) {
     const w = weatherOf(state.tension);
     const out = [
         `[${char} & ${user} — private notes for the writer; never quote or mention them]`,
-        `Where they stand: ${STAGE_EN[state.stage] || state.stage}. Closeness: ${closeWordEn(state.close)}. ${char}'s pull toward ${user}: ${attrWordEn(state.attr)}. Between them: ${w.en}.`,
+        `Where they stand: ${STAGE_EN[state.stage] || state.stage}. Closeness: ${closeWordEn(state.close)}. ${char}'s pull toward ${user}: ${attrWordEn(state.attr)}. Tension: ${w.en}.`,
     ];
     if (state.feeling) out.push(`${char} feels: ${state.feeling}${state.cause ? ` (${state.cause})` : ''}.`);
+    if (state.between) out.push(`Going on between them now: ${state.between.replace(/[.\s]+$/, '')}.`);
     const recent = (state.events || []).slice(-2).map(e => e.text).filter(Boolean);
     if (recent.length) out.push(`Recently: ${recent.join('; ')}.`);
     out.push(...modLines.filter(Boolean));
@@ -48,6 +54,14 @@ const MS_EN = {
 };
 const MS_IDS = Object.keys(MILESTONES).map(id => (MS_EN[id] ? `${id} (${MS_EN[id]})` : id)).join(', ');
 
+/** Как писать заметки по-русски — одно правило для ядра и всех модулей, под любые модели */
+const STYLE = (char, user) => `How to write every Russian note (feeling, between, reasons, events, module sections):
+- Plain everyday Russian, the way a perceptive friend would say it: short, concrete, easy and pleasant to read. No metaphors, no poetic or bookish wording, no weather, fire or nature imagery.
+- feeling: what ${char} feels toward ${user} right now, as a human emotion (trust, tenderness, gratitude, worry, hurt, attraction, jealousy, longing). Never ownership or animal instinct: no possessiveness, "she is mine", predatory, territorial, primal or beast-like wording.
+- between: what is actually happening between them now and could shape what comes next, e.g. "they made up after the quarrel, but he is still hurt" or "they agreed to meet tonight" (written in Russian). Not a feeling, not a summary of the whole story.
+- The value never repeats the field's name or its root (no "closeness: close", no "between: between them…").
+- Sentence case, no quotes, no emoji.`;
+
 function record(state, char) {
     if (!state?.ready) return 'Empty: this is the first reading.';
     const next = nextStage(state);
@@ -58,6 +72,7 @@ function record(state, char) {
         `attr: ${state.attr} (${attrWordEn(state.attr)})`,
         `tension: ${state.tension} (${weatherOf(state.tension).en})`,
         `${char} felt: ${state.feeling || '—'}`,
+        `between them: ${state.between || '—'}`,
         `milestones: ${passed}`,
     ];
     if (next) lines.push(`to become ${next.id} they still need: ${conditions(state, next.id).filter(c => !c.ok).map(c => (c.key ? `${c.key} ≥ ${c.min}` : `milestone ${c.ms}`)).join(', ') || 'nothing — only the story'}`);
@@ -98,7 +113,8 @@ stage: <stage id>
 close: <number> | <reason, a few words>
 attr: <number> | <reason>
 tension: <number> | <reason>
-feeling: <${char}'s feeling toward ${user}, 2-5 words> | <cause>
+feeling: <${char}'s feeling toward ${user}, 2-6 words> | <cause>
+between: <what is going on between them right now, one plain sentence>
 milestone: <ids already behind them, comma separated, or none>
 event: <+ or -> | <the most telling thing between them so far> | <why it matters to ${char}>
 [/CORE]`
@@ -109,7 +125,8 @@ stage: <stage id; keep it unless the story plainly moved it>
 close: <change: +2, -5, 0> | <reason, a few words>
 attr: <change> | <reason>
 tension: <change> | <reason>
-feeling: <${char}'s feeling toward ${user}, 2-5 words> | <cause>
+feeling: <${char}'s feeling toward ${user}, 2-6 words> | <cause>
+between: <what is going on between them right now, one plain sentence; keep the old one if nothing changed>
 milestone: <ids that happened in [NEW], or none>
 event: <+ or -> | <what happened, one short line> | <why it pleases or bothers HIM, from his character>
 (0 to 3 event lines; skip small talk)
@@ -126,6 +143,7 @@ event: <+ or -> | <what happened, one short line> | <why it pleases or bothers H
         `Stages: ${STAGE_IDS}. The stage follows romance, not closeness alone: pals and friends are for people with no romance between them; once romantic interest is plain or confessed, use spark or a later stage.`,
         `Milestones: ${MS_IDS}.`,
         howTo,
+        STYLE(char, user),
         'Reply with these sections and nothing else:',
         coreTask,
         ...tasks.map(t => `[${t.section}]\n${names(t.task.trim(), char, user)}\n[/${t.section}]`),

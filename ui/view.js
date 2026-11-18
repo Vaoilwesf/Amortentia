@@ -1,6 +1,6 @@
 /*
  * Как выглядят отношения — дизайн Smoked Glass (концепт подруги), акценты пепельно-розовые.
- *   В чате — одна строка (lineHtml): точка, стадия, чувство, погода, тренд; нажатие открывает окно.
+ *   В чате — одна строка (lineHtml): точка, стадия, чувство, напряжение (если есть), тренд; нажатие открывает окно.
  *   В окне (windowHtml): «Ваша пара» — аватары и стадия; «Сейчас» и «Показатели»; «События» и «До „…“»;
  *   панели модулей. Вкладка «Помощь» — helpHtml. Подпись и кнопка внизу окна — footOf.
  * Значки — только Font Awesome. Только строки HTML; кнопки помечены data-rl-act и ловятся в index.js.
@@ -16,7 +16,7 @@ const signed = n => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
 // #region Строка в чате
 
 /**
- * Инфоблок в чате — одна строка: точка, стадия, чувство чара, погода, тренд. Нажатие открывает окно.
+ * Инфоблок в чате — одна строка: точка, стадия, чувство чара, напряжение (если есть), тренд. Нажатие открывает окно.
  * @param {object} st { reading, error, live }
  */
 export function lineHtml(state, st) {
@@ -34,7 +34,7 @@ export function lineHtml(state, st) {
         <b class="rl-line-stage">${esc(label)}</b>
         <span class="rl-sep">·</span>
         <span class="rl-line-sub">${esc(cap(sub))}</span>
-        ${ready ? `<span class="rl-sep rl-line-w">· ${esc(cap(w.label))}</span>` : ''}
+        ${ready && state.tension > 9 ? `<span class="rl-sep rl-line-w">· ${esc(cap(w.label))}</span>` : ''}
         ${ready && trend ? `<span class="rl-trend ${trend > 0 ? 'rl-up' : 'rl-down'}" title="${trend > 0 ? 'Теплее' : 'Холоднее'}">${icon(trend > 0 ? 'fa-arrow-trend-up' : 'fa-arrow-trend-down')}</span>` : ''}
     </div>`;
 }
@@ -66,7 +66,7 @@ function pairHtml(state, st, who) {
         const w = weatherOf(state.tension);
         const trend = state.last?.trend || 0;
         const tr = trend > 0 ? ['am-up', 'fa-arrow-trend-up', 'Теплее'] : trend < 0 ? ['am-down', 'fa-arrow-trend-down', 'Холоднее'] : ['am-flat', 'fa-arrow-right', 'Без перемен'];
-        bottom = `<span>${esc(cap(w.label))} между ними</span><span class="am-pair-sep">·</span><span class="am-pair-trend ${tr[0]}">${icon(tr[1])}${tr[2]}</span>`;
+        bottom = `<span>${esc(cap(w.label))}</span><span class="am-pair-sep">·</span><span class="am-pair-trend ${tr[0]}">${icon(tr[1])}${tr[2]}</span>`;
     } else {
         bottom = `<span>${st.opening ? 'Приветствие не читается' : st.reading ? 'Читаю карточку, персону и историю…' : 'Отношения ещё не прочитаны'}</span>`;
     }
@@ -97,19 +97,21 @@ const card = (title, hint, html, extra = '') => `<section class="am-card${extra 
 
 function nowCard(state, st) {
     const live = st.live?.feeling ? st.live : null;
-    const feeling = live?.feeling || state.feeling || closeWord(state.close);
+    const feeling = live?.feeling || state.feeling || attrWord(state.attr);
     const cause = live ? live.cause : state.cause;
     const w = weatherOf(state.tension);
     const foot = live ? 'По скрытой строке основной модели — помощник прочитает позже'
         : state.last?.first ? 'Первое чтение: по карточке, персоне и началу истории'
             : 'По последним событиям истории';
     return card('Сейчас', live ? 'Свежий ответ' : 'Последнее чтение', `
+        <div class="am-now-label">Что он чувствует к ней</div>
         <div class="am-now-feeling">${esc(cap(feeling))}</div>
         ${cause ? `<div class="am-now-reason">${esc(cap(cause))}</div>` : ''}
+        ${state.between ? `<div class="am-now-label am-now-label-2">Что между ними сейчас</div><div class="am-now-between">${esc(cap(state.between))}</div>` : ''}
         <div class="am-now-divider"></div>
         <div class="am-now-row"><span>Близость</span><strong>${esc(cap(closeWord(state.close)))}</strong></div>
         <div class="am-now-row"><span>Влечение</span><strong>${esc(cap(attrWord(state.attr)))}</strong></div>
-        <div class="am-now-row"><span>Между ними</span><strong>${esc(cap(w.label))}</strong></div>
+        <div class="am-now-row"><span>Напряжение</span><strong>${esc(cap(w.label))}</strong></div>
         <div class="am-now-foot">${foot}</div>`, 'am-now-card');
 }
 
@@ -134,7 +136,7 @@ function metricsCard(state) {
     return card('Показатели', 'Сдвиги за чтение', `
         ${metric('close', 'Близость', '−100 … +100', signed(state.close), (state.close + 100) / 2)}
         ${metric('attr', 'Влечение', '0 … 100', state.attr, state.attr)}
-        ${metric('tension', 'Погода / напряжение', '0 … 100', state.tension, state.tension, ' am-fill-tension')}`);
+        ${metric('tension', 'Напряжение', '0 … 100', state.tension, state.tension, ' am-fill-tension')}`);
 }
 
 const LABEL = { close: 'близость', attr: 'влечение', tension: 'напряжение' };
@@ -219,7 +221,7 @@ export const emptyHtml = group => card('Отношения', '', `<div class="am
 /** Подпись и кнопка внизу окна */
 export function footOf(v, tab) {
     const out = { hint: '', label: 'Прочитать сейчас', hidden: false, disabled: false, busy: false };
-    if (!v) { out.hidden = true; out.hint = tab === 'settings' ? 'Изменения сохраняются сразу' : 'Расширение выключено или чат не открыт'; return out; }
+    if (!v) { out.hidden = true; out.hint = tab === 'settings' ? 'Изменения сохраняются сразу' : tab === 'help' ? 'Журнал для разработчика' : 'Расширение выключено или чат не открыт'; return out; }
     const { state, st } = v;
     if (st.opening) { out.hidden = true; out.hint = 'Чтение начнётся с первого ответа персонажа'; }
     else if (st.reading) { out.disabled = true; out.busy = true; out.label = 'Читаю…'; out.hint = 'Помощник читает историю'; }
@@ -228,24 +230,31 @@ export function footOf(v, tab) {
     else if (st.unread || !state.ready) out.hint = 'Последний ответ ещё не прочитан';
     else { out.label = 'Перечитать'; out.hint = 'Последний ответ прочитан'; }
     if (tab === 'settings' && !st.reading) out.hint = 'Изменения сохраняются сразу';
-    if (tab === 'help' && !st.reading) out.hint = 'Справка по возможностям расширения';
+    if (tab === 'help' && !st.reading) out.hint = 'Журнал для разработчика';
     return out;
 }
 
-/** Вкладка «Помощь» */
-export function helpHtml() {
+/**
+ * Вкладка «Помощь» (значок с вопросом в шапке): только журнал для разработчика.
+ * @param {{ notes: number, reads: number }} size сколько записей сейчас в журнале
+ * @param {boolean} detail стоит ли галочка «Подробно»
+ */
+export function helpHtml(size, detail, status = '') {
+    const empty = !size.notes && !size.reads;
     return `<div class="am-help">
-        <section class="am-card"><div class="am-help-title">Как работает «Амортенция»</div>
-            <div class="am-help-text">Основная модель продолжает ролевую и в каждом ответе оставляет скрытую строку с чувством персонажа. Раз в несколько ответов (настройка «Читает историю») отдельный помощник читает новое и обновляет стадию, шкалы и вехи. Свайп, перегенерация и удаление сами откатывают отношения.</div>
-            <div class="am-help-text">Окно открывается из строки в чате, волшебной палочки или командами <code>/rl</code> и <code>/amortentia</code>.</div>
-        </section>
-        <section class="am-card"><div class="am-help-title">Шкалы и стадии</div>
-            <div class="am-help-text">Близость — от −100 (вражда) до +100 (родные люди). Влечение — от 0 до 100. Погода — напряжение между ними: от «ясно» до «бури»; если её не подпитывать, она стихает сама.</div>
-            <div class="am-help-text">На новую стадию нельзя перескочить без нужных вех: что ещё нужно, видно в карточке «До „…“».</div>
-        </section>
         <section class="am-card"><div class="am-help-title">Если что-то пошло не так</div>
-            <div class="am-help-text">Кнопка скачает журнал для разработчика: настройки, модели, как прошли чтения, ошибки. Переписки, карточек, ключей, ссылок и названий профилей в нём нет, имена заменены на {{char}} и {{user}}.</div>
-            <button type="button" class="am-secondary" data-am="report">${icon('fa-triangle-exclamation')}У меня проблема!</button>
+            <div class="am-help-text">Кнопка скачает журнал для разработчика: настройки, модели, другие включённые расширения, как прошли чтения, ошибки. Ключей, ссылок и названий профилей в нём нет, имена заменены на {{char}} и {{user}}.</div>
+            <label class="am-opt">
+                <input type="checkbox" data-am-detail${detail ? ' checked' : ''}>
+                <span class="am-box" aria-hidden="true">${icon('fa-check')}</span>
+                <span class="am-opt-text"><span class="am-opt-name">Подробно</span><span class="am-opt-desc">Добавить историю чата, запросы к помощнику и его ответы целиком. В файле будет текст ролевой — отправляйте его только тому, кому доверяете.</span></span>
+            </label>
+            <div class="am-help-actions">
+                <button type="button" class="am-secondary" data-am="report">${icon('fa-triangle-exclamation')}У меня проблема!</button>
+                <button type="button" class="am-secondary am-quiet" data-am="clear"${empty ? ' disabled' : ''}>${icon('fa-broom')}Очистить журнал</button>
+            </div>
+            <div class="am-help-meta" role="status">${status || (empty ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`)}</div>
+            <div class="am-help-note">Чтобы в файл попало только нужное: очистите журнал, повторите то, что сломалось, и сразу скачайте.</div>
         </section>
     </div>`;
 }
