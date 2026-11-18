@@ -4,14 +4,13 @@
  * Обычный журнал: НЕТ переписки, карточки, персоны, лорбука, текста ответов помощника (только их устройство),
  * ключей и токенов, ссылок и адресов, названий профилей.
  * Подробный (галочка «Подробно»): плюс история чата, три последних запроса к помощнику и его ответы целиком,
- * скрытый блок для основной модели, записи отношений по ответам — чтобы разобрать, что именно пошло не так.
+ * скрытая заметка для основной модели, память пары и записи по ответам — чтобы разобрать, что именно пошло не так.
  * В обоих: ключи, ссылки, адреса, пути и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.
  */
 import { ID, TITLE, VERSION, ctx, shortName } from './const.js';
 import { clearLog, logNotes } from './log.js';
 import { allModules } from './modules.js';
 import { settings } from './settings.js';
-import { STAGE, weatherOf } from './engine.js';
 import { clearReadHistory, readExchanges, readHistory } from './reader.js';
 import { lastPrompts } from './prompt.js';
 import { isNarration, isOpening, lastBotIndex, lastReadBefore, recordOf, repliesSince, stateNow } from './store.js';
@@ -144,18 +143,23 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
     const st = stateNow();
     if (st.ready) {
         const l = st.last || {};
-        add('[Отношения сейчас]',
-            `стадия: ${st.stage} (${STAGE[st.stage]?.label || '?'}) · близость ${st.close} · влечение ${st.attr} · напряжение ${st.tension} (${weatherOf(st.tension).label})`,
-            `вехи: ${Object.keys(st.milestones || {}).join(', ') || '—'} · событий в памяти: ${(st.events || []).length} · чтений всего: ${st.turn}`,
-            `последнее чтение: ${l.first ? 'первое' : `ответов ${l.span || 1}`} · сдвиги: ${(l.moved || []).map(x => `${x.key} ${x.delta > 0 ? '+' : ''}${x.delta}`).join(', ') || 'нет'}${l.blocked ? ` · не пустили в ${l.blocked.stage}` : ''}`,
+        // без текста памяти: только устройство (сколько чего и каких видов)
+        const open = st.open.filter(x => !x.end);
+        const count = (list, key) => Object.entries(list.reduce((a, x) => ((a[x[key]] = (a[x[key]] || 0) + 1), a), {})).map(([k, n]) => `${k}×${n}`).join(', ') || '—';
+        add('[Память пары сейчас] (без текста)',
+            `заполнено: ${['status', 'dynamic', 'summary', 'outlook'].filter(k => st.rel[k]).join(', ') || '—'} · направление: ${st.rel.shift} · его: ${['feels', 'wants', 'hides', 'feeling'].filter(k => st.him[k]).join(', ') || '—'} · её: ${st.her.shown ? 'показано' : 'неясно'}`,
+            `незавершённое: открыто ${open.length} (${count(open, 'kind')}) · закрыто ${st.open.length - open.length} (${count(st.open.filter(x => x.end), 'end')})`,
+            `черты: ${st.traits.length} (его ${st.traits.filter(x => x.who === 'him').length}, её ${st.traits.filter(x => x.who === 'her').length}; ${count(st.traits, 'basis')}) · фактов ${st.facts.length} · событий ${st.events.length} · чтений всего ${st.turn} · карточка целиком в чтении ${st.full?.turn || '—'}`,
+            `последнее чтение: ${l.first ? 'первое' : `ответов ${l.span || 1}`} · изменений ${(l.changes || []).length}${(l.skipped || []).length ? ` · отброшено: ${l.skipped.join(', ')}` : ''}`,
+            ...(st.legacy ? [`перенесено из 0.3: стадия ${st.legacy.stage} · ${st.legacy.close}/${st.legacy.attr}/${st.legacy.tension}`] : []),
             '');
-    } else add('[Отношения сейчас]', 'ещё не прочитаны', '');
+    } else add('[Память пары сейчас]', 'ещё не прочитана', '');
 
     add('[Чтения помощника] (последние, новые снизу)');
     const reads = readHistory();
     if (!reads.length) add('с перезагрузки страницы чтений не было');
     for (const r of reads) {
-        add(`${r.time} · ответ #${r.index} · ${r.first ? 'первое' : `ответов ${r.span}`} · скрытых строк ${r.notes} · ${r.model}${r.ms != null ? ` · ${(r.ms / 1000).toFixed(1)} с` : ''}${r.len != null ? ` · ответ ${r.len} симв.` : ''} · ${r.ok ? 'ок' : `ошибка: ${r.error}`}`);
+        add(`${r.time} · ответ #${r.index} · ${r.first ? 'первое' : `ответов ${r.span}`}${r.full ? ' · карточка целиком' : ''} · скрытых строк ${r.notes} · ${r.model}${r.ms != null ? ` · ${(r.ms / 1000).toFixed(1)} с` : ''}${r.len != null ? ` · ответ ${r.len} симв.` : ''} · ${r.ok ? 'ок' : `ошибка: ${r.error}`}`);
         if (r.shape) add(`    ${r.shape}`);
     }
     add('');
@@ -169,15 +173,26 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
         add('', '════════ ПОДРОБНО ════════', '');
 
         const sent = lastPrompts();
-        add('[Скрытый блок для основной модели — как ушёл последним]', sent.state ? indent(sent.state) : 'пусто', '',
+        add('[Скрытая заметка для основной модели — как ушла последней]', sent.state ? indent(sent.state) : 'пусто', '',
             '[Правило скрытой строки]', sent.rule ? indent(sent.rule) : 'пусто', '');
 
-        add('[Записи отношений по ответам] (номер · стадия · близость/влечение/напряжение · вехи)');
+        if (st.ready) {
+            add('[Память пары целиком]',
+                indent(['status', 'dynamic', 'summary', 'outlook', 'shift'].map(k => `${k}: ${st.rel[k] || '—'}`).join('\n')),
+                indent(['feels', 'wants', 'hides', 'feeling', 'cause'].map(k => `him.${k}: ${st.him[k] || '—'}`).join('\n')),
+                indent(`her.shown: ${st.her.shown || 'неясно'}`));
+            for (const x of st.open) add(indent(`${x.id} · ${x.kind} · ${x.who}${x.private ? ' · private' : ''} · ${x.end || 'open'} · ${x.text}${x.how ? ` — ${x.how}` : ''} (чтение ${x.since}${x.endTurn ? `→${x.endTurn}` : ''})`));
+            for (const x of st.traits) add(indent(`${x.id} · ${x.who} · ${x.kind} · ${x.basis} · ${x.text}`));
+            for (const f of st.facts.slice(-20)) add(indent(`факт (чтение ${f.turn}): ${f.text}`));
+            add('');
+        }
+
+        add('[Записи по ответам] (номер · отношения · направление · открыто/черт/фактов · изменений)');
         const recs = chat.map((m, i) => ({ i, r: !m?.is_user && recordOf(m) })).filter(x => x.r);
         if (!recs.length) add('нет');
         for (const { i, r } of recs.slice(-20)) {
             const st2 = r.state;
-            add(`#${i} · ${st2.stage} · ${st2.close}/${st2.attr}/${st2.tension} · ${Object.keys(st2.milestones || {}).join(', ') || '—'}${st2.last?.blocked ? ` · не пустили в ${st2.last.blocked.stage}` : ''}`);
+            add(`#${i} · ${st2.rel?.status || '—'} · ${st2.rel?.shift || '—'} · ${(st2.open || []).filter(x => !x.end).length}/${(st2.traits || []).length}/${(st2.facts || []).length} · ${(st2.last?.changes || []).length}${st2.legacy ? ' · перенесено из 0.3' : ''}`);
         }
         add('');
 

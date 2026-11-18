@@ -1,5 +1,5 @@
 /*
- * Где лежит состояние отношений (по образцу Hearthtide).
+ * Где лежит память пары (по образцу Hearthtide).
  * Начало — в метаданных чата. После каждого прочитанного ответа бота запись кладётся на само сообщение
  * и привязывается к отпечатку его текста: msg.extra[ID][отпечаток] = { state, swipe, len, at }.
  * У каждого свайпа свой текст — значит, своя запись: перелистнули, перегенерировали, удалили — отношения
@@ -7,7 +7,7 @@
  * запись находится по тому же свайпу.
  */
 import { ID, ctx } from './const.js';
-import { createState, clone } from './engine.js';
+import { createState, clone, upgrade } from './engine.js';
 import { allModules, modState } from './modules.js';
 
 // #region Отпечаток текста
@@ -35,10 +35,12 @@ export function recordOf(msg) {
     const map = msg?.extra?.[ID];
     if (!map || typeof map !== 'object') return null;
     const exact = map[printOf(msg.mes)];
-    if (exact?.state) return exact;
     const sw = msg.swipe_id ?? 0;
     const same = Object.values(map).filter(r => r?.state && r.swipe === sw).sort((a, b) => (a.at || 0) - (b.at || 0));
-    return same.length ? same[same.length - 1] : null;
+    const rec = exact?.state ? exact : same.length ? same[same.length - 1] : null;
+    // записи до 0.4 (стадии и шкалы) переносятся на лету — старые чаты и свайпы продолжают работать
+    if (rec && rec.state.v !== 3) rec.state = upgrade(rec.state);
+    return rec;
 }
 
 /** Уже прочитан именно этот текст (или почти он — чужая правка, а не «продолжить») */
@@ -74,6 +76,7 @@ function start() {
     if (!meta) return createState();
     meta[ID] ??= { start: createState() };
     meta[ID].start ??= createState();
+    if (meta[ID].start.v !== 3) meta[ID].start = upgrade(meta[ID].start);
     return meta[ID].start;
 }
 

@@ -152,7 +152,7 @@ export function winSettingsHtml() {
         <div class="am-set-title">Основное</div>
         <div class="am-card am-set-card">
             ${setRow('Включить расширение', 'Отношения, скрытые заметки для основной модели и чтения помощника.', toggle('enabled', !!s.enabled, 'Включить расширение'))}
-            ${setRow('Инфоблок в чате', 'Короткая строка со стадией, чувством, напряжением и трендом.', toggle('showBlock', !!s.showBlock, 'Инфоблок в чате'))}
+            ${setRow('Инфоблок в чате', 'Короткая строка: отношения, его чувство и направление.', toggle('showBlock', !!s.showBlock, 'Инфоблок в чате'))}
             ${setRow('Расположение инфоблока', 'Относительно последнего ответа персонажа.', sel('position', 'Расположение инфоблока', POSITIONS.map(([v, t]) => [v, t[0].toUpperCase() + t.slice(1)]), s.position), true)}
         </div>
         <div class="am-set-title">Помощник</div>

@@ -3,14 +3,13 @@
  * Здесь только события таверны и сборка: логика — в core/, вид — в ui/, модули — в modules/.
  *
  * Как работает:
- *  1. Основная модель получает скрытый блок «что сейчас между ними» и правило скрытой строки
+ *  1. Основная модель получает скрытую заметку из памяти пары и правило скрытой строки
  *     <!-- RL чувство | причина --> в конце ответа (строка остаётся в сообщении, в чате её не видно).
- *  2. Пришёл ответ → помощник (свой профиль) читает историю → движок применяет [CORE] и секции модулей.
+ *  2. Пришёл ответ → помощник (свой профиль) читает историю и память → движок сливает изменения и секции модулей.
  *  3. Запись ложится на ответ по отпечатку текста → инфоблок, окно и следующий скрытый блок берут её оттуда.
  */
 import { ID, PROMPT_RULE, PROMPT_STATE, TITLE, ctx, shortName } from './core/const.js';
 import { catchErrors, log } from './core/log.js';
-import { isHumanNote } from './core/engine.js';
 import { isActive, onSettings, settings } from './core/settings.js';
 import { activeModules, allModules, call, modState, register } from './core/modules.js';
 import { buildInject, names, rememberPrompts } from './core/prompt.js';
@@ -23,11 +22,9 @@ import { mountDrawer } from './ui/settings.js';
 import { openWindow, refreshWindow, setWindowSource } from './ui/window.js';
 
 import realism from './modules/realism/index.js';
-import taste from './modules/taste/index.js';
 
 // Модули: новый модуль — импорт и строка здесь (порядок — как в меню и в скрытом блоке)
 register(realism);
-register(taste);
 
 const IN_CHAT = 1;
 const AS_SYSTEM = 0;
@@ -39,8 +36,6 @@ let generating = false;
 
 // #region Промпт основной модели
 
-/** Скрытая строка годится, только если в ней человеческое чувство (без «собственничества» и «инстинктов») */
-const humanTag = t => (t && isHumanNote(t.feeling) && isHumanNote(t.cause || 'ок') ? t : null);
 
 const rule = () => tagRule(shortName(ctx().name2), shortName(ctx().name1));
 
@@ -89,7 +84,7 @@ function viewAt(index) {
             error: failureOf(index),
             unread: !rec && state.ready,
             next: rec ? 0 : repliesLeft(index),          // между чтениями: сколько ответов до следующего
-            live: rec ? null : humanTag(readTag(msg.mes)),   // свежее чувство из скрытой строки — бесплатно, без помощника
+            live: rec ? null : readTag(msg.mes),   // свежее чувство из скрытой строки — бесплатно, без помощника
             char: ctx().name2,
         },
     };

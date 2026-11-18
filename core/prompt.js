@@ -1,43 +1,64 @@
 /*
  * Тексты для моделей:
- *   buildInject — скрытый блок для основной модели: что сейчас между ними (только главное);
- *   buildHelperMessages — задание помощнику: ядро + секции включённых модулей, одним запросом.
- * Чистые функции: имена и источники приходят снаружи.
+ *   buildInject — скрытая заметка для основной модели: кто они друг другу, что он чувствует и хочет,
+ *                 что показала она, живое незавершённое, слабые места, правило инициативы;
+ *   buildHelperMessages — задание помощнику: прежняя память + новые сообщения → только то, что изменилось.
+ * Обёртка по-английски, содержание памяти — на языке истории. Чистые функции: имена и источники приходят снаружи.
  */
-import { AXES, MILESTONES, STAGE, STAGES, attrWordEn, closeWordEn, conditions, nextStage, weatherOf } from './engine.js';
+import { BASIS, KINDS, SHIFTS, TRAITS, liveOpen, recentClosed, soreSpots } from './engine.js';
 
-/** {{char}} и {{user}} в текстах модулей → имена */
 /** Что последним ушло основной модели — для подробного журнала */
 const sent = { state: '', rule: '' };
 export const rememberPrompts = (state, rule) => { sent.state = state; sent.rule = rule; };
 export const lastPrompts = () => ({ ...sent });
 
+/** {{char}} и {{user}} в текстах модулей → имена */
 export const names = (t, char, user) => String(t).replace(/\{\{char\}\}/gi, char).replace(/\{\{user\}\}/gi, user);
 
-const STAGE_EN = {
-    unknown: 'strangers', met: 'acquainted', pals: 'on friendly terms', friends: 'close friends', spark: 'a spark between them',
-    courting: 'courting', together: 'together as a couple', betrothed: 'engaged', wed: 'married', apart: 'broken up',
-};
+const end = t => String(t || '').trim().replace(/[\s.;,]+$/, '');
+/** Заметка короткая: длинное поле режем по слову */
+const clip = (t, n) => { const x = end(t); if (x.length <= n) return x; const cut = x.slice(0, n); return `${cut.slice(0, cut.lastIndexOf(' ') > n * 0.6 ? cut.lastIndexOf(' ') : n).replace(/[\s,;:—-]+$/, '')}…`; };
 
 // #region Основная модель
 
+const head = (char, user) => `[${char} & ${user} — private notes for the writer; never quote or mention them]`;
+
+/** Последняя строка заметки: он действует сам, но ничего не обязан */
+export const initiative = (char, user) => `${char} acts from his own character and feelings. He may take initiative — make plans, invite, surprise, raise a hard topic — or not, as the moment allows; ordinary scenes are fine and not every scene is romantic. Open items are his own thoughts and business, not orders: he may act on them, delay, change his mind or drop them. Consequences stay until something real changes them. He owes ${user} nothing and does not wait for her to lead. He never writes ${user}'s thoughts or feelings.`;
+
 export function buildInject(state, char, user, modLines = []) {
-    if (!state?.ready) {
-        // отношения ещё не прочитаны — только правила модулей (например, реализм), если они есть
-        const rules = modLines.filter(Boolean);
-        return rules.length ? [`[${char} & ${user} — private notes for the writer; never quote or mention them]`, ...rules].join('\n') : '';
+    const mods = modLines.filter(Boolean);
+    if (!state?.ready) return mods.length ? [head(char, user), ...mods].join('\n') : '';
+    const { rel, him, her } = state;
+    const out = [head(char, user)];
+    if (rel.status || rel.dynamic) out.push(`Where things stand: ${[end(rel.status), clip(rel.dynamic, 160)].filter(Boolean).join(' — ')}.`);
+    if (rel.summary) out.push(`Going on: ${clip(rel.summary, 320)}.`);
+    const he = [];
+    if (him.feels) he.push(`${clip(him.feels, 200)}.`);
+    else if (him.feeling) he.push(`${end(him.feeling)}${him.cause ? ` (${end(him.cause)})` : ''}.`);
+    if (him.wants) he.push(`Wants: ${clip(him.wants, 160)}.`);
+    if (him.hides) he.push(`Keeps to himself: ${clip(him.hides, 160)}.`);
+    if (he.length) out.push(`${char} now: ${he.join(' ')}`);
+    out.push(`${user}, as she has shown it: ${her.shown ? `${clip(her.shown, 220)}.` : 'unclear so far — do not assume.'}`);
+
+    const open = liveOpen(state, 4);
+    const closed = recentClosed(state, 3).slice(-1);
+    const secret = x => (!x.private ? '' : x.who === 'her' ? ` (${char} doesn't know)` : x.who === 'him' ? ` (${user} doesn't know)` : ' (kept secret)');
+    // пункт: что это и что с ним сейчас — без пересказа всей истории
+    const item = x => (x.how ? `${clip(x.text, 80)} — now: ${clip(x.how, 130)}` : clip(x.text, 160));
+    if (open.length || closed.length) {
+        out.push('Open (his own thoughts and business; he may act on them, delay, change his mind or drop them — none is an order):');
+        for (const x of open) out.push(`- ${KINDS[x.kind]?.en || x.kind}${x.who === 'her' ? ' (hers)' : x.who === 'both' ? ' (shared)' : ''}: ${item(x)}${secret(x)}`);
+        for (const x of closed) out.push(`- just settled, ${x.end === 'broken' ? 'broken promise' : `${KINDS[x.kind]?.en || x.kind} ${x.end === 'done' ? 'done' : 'dropped'}`}: ${clip(x.text, 80)}${x.how ? ` — ${clip(x.how, 110)}` : ''}`);
     }
-    const w = weatherOf(state.tension);
-    const out = [
-        `[${char} & ${user} — private notes for the writer; never quote or mention them]`,
-        `Where they stand: ${STAGE_EN[state.stage] || state.stage}. Closeness: ${closeWordEn(state.close)}. ${char}'s pull toward ${user}: ${attrWordEn(state.attr)}. Tension: ${w.en}.`,
-    ];
-    if (state.feeling) out.push(`${char} feels: ${state.feeling}${state.cause ? ` (${state.cause})` : ''}.`);
-    if (state.between) out.push(`Going on between them now: ${state.between.replace(/[.\s]+$/, '')}.`);
-    const recent = (state.events || []).slice(-2).map(e => e.text).filter(Boolean);
-    if (recent.length) out.push(`Recently: ${recent.join('; ')}.`);
-    out.push(...modLines.filter(Boolean));
-    out.push(`${char} acts from his own nature: feelings shift slowly, he may be pleased or put off by what ${user} does, and he owes her nothing.`);
+    const sore = who => soreSpots(state, who, 2).map(x => clip(x.text, 90)).join('; ');
+    const [his, hers] = [sore('him'), sore('her')];
+    if (his || hers) out.push(`Sore spots: ${[his && `his — ${his}`, hers && `hers — ${hers}`].filter(Boolean).join('; ')}.`);
+    const facts = (state.facts || []).slice(-2).map(f => clip(f.text, 120));
+    if (facts.length) out.push(`Facts so far (they stay true): ${facts.join('; ')}.`);
+    if (rel.outlook) out.push(`Where it may lead: ${clip(rel.outlook, 200)}.`);
+    out.push(...mods);
+    out.push(initiative(char, user));
     return out.join('\n');
 }
 
@@ -45,107 +66,145 @@ export function buildInject(state, char, user, modLines = []) {
 
 // #region Помощник
 
-const STAGE_IDS = [...STAGES, STAGE.apart].map(s => `${s.id} (${STAGE_EN[s.id]})`).join(', ');
-const MS_EN = {
-    confession: 'one of them openly confesses romantic feelings',
-    family: "meets the other's family",
-    breakup: 'they end a romantic relationship; an ordinary quarrel is not a breakup',
-    reconcile: 'they get back together after a breakup; making up after a quarrel is not this',
-};
-const MS_IDS = Object.keys(MILESTONES).map(id => (MS_EN[id] ? `${id} (${MS_EN[id]})` : id)).join(', ');
-
-/** Как писать заметки по-русски — одно правило для ядра и всех модулей, под любые модели */
-const STYLE = (char, user) => `How to write every Russian note (feeling, between, reasons, events, module sections):
-- Plain everyday Russian, the way a perceptive friend would say it: short, concrete, easy and pleasant to read. No metaphors, no poetic or bookish wording, no weather, fire or nature imagery.
-- feeling: what ${char} feels toward ${user} right now, as a human emotion (trust, tenderness, gratitude, worry, hurt, attraction, jealousy, longing). Never ownership or animal instinct: no possessiveness, "she is mine", predatory, territorial, primal or beast-like wording.
-- between: what is actually happening between them now and could shape what comes next, e.g. "they made up after the quarrel, but he is still hurt" or "they agreed to meet tonight" (written in Russian). Not a feeling, not a summary of the whole story.
-- The value never repeats the field's name or its root (no "closeness: close", no "between: between them…").
+/** Как писать по-русски — одно правило для ядра и модулей, под любые модели */
+const STYLE = (char, user) => `How to write every note (in the story's language):
+- Plain everyday words, the way a perceptive friend would say it: short, concrete, easy to read. No metaphors, no poetic or bookish wording, no weather, fire or nature imagery.
+- Name feelings and behaviour as they are. Unhealthy things are named plainly and kept apart: jealousy is not control, fear of losing her is not possessiveness, control is not care, coercion or violence is not passion. Do not romanticise them and do not lecture.
+- A value never repeats its field's name or root (no "dynamic: dynamic…", no "closeness: close").
 - Sentence case, no quotes, no emoji.`;
 
-function record(state, char) {
+/** Правила достоверности: помощник наблюдает и помнит, а не сочиняет */
+const HONESTY = (char, user) => `Rules:
+1. Only what is written. Never invent events, promises, decisions or feelings.
+2. ${user}'s feelings and plans: only what she showed in words, actions or described thoughts. If she has not shown it, it is unknown — no guessing.
+3. Keep fact, interpretation and guess apart. Facts go to [FACTS]; a guessed trait gets basis guess.
+4. What an act means depends on these two people and their characters: the same surprise visit may please one person and anger another.
+5. An intention is not an event. "Thought about buying flowers" stays an intent until the story shows him buying and giving them.
+6. Attraction is not love. Mixed feelings and indifference are normal. ${char} does not have to love ${user}, though he may come to want a relationship on his own.
+7. Real relationships are not always healthy: jealousy, control, possessiveness, selfishness and cheating happen. Record them plainly when the story shows them.
+8. A weakness is not a permanent label: after conflicts a person may learn to speak openly or shut down further — but not from one good talk.
+9. Nothing changed — leave the field out. An ordinary day with no change is a valid answer.
+10. Close an open item only with what the new lines show. Nothing expires on its own. Check the open items every time: once one is settled or no longer stands, close it with done or dropped instead of changed.
+11. An open item is something still unsettled that can shape what happens next: an intent, plan, promise, grudge, secret, lie or a question that really matters to them. What already happened is a fact, not an open item; a passing moment ("will they talk now?") is neither.
+12. A trait is a lasting pattern, not one reaction. ${user}'s traits come from the persona, or once the same behaviour repeats in the story.
+13. Keep every value short: one line, at most two sentences for summary and feels.
+14. Marriage, moving in or a breakup is not an ending: the story and the relationship go on.`;
+
+/** Прежняя память для помощника: с id, чтобы он мог сказать «t3 выполнен» */
+function memory(state) {
     if (!state?.ready) return 'Empty: this is the first reading.';
-    const next = nextStage(state);
-    const passed = Object.keys(state.milestones || {}).filter(id => MILESTONES[id]).join(', ') || 'none';
-    const lines = [
-        `stage: ${state.stage}`,
-        `close: ${state.close} (${closeWordEn(state.close)})`,
-        `attr: ${state.attr} (${attrWordEn(state.attr)})`,
-        `tension: ${state.tension} (${weatherOf(state.tension).en})`,
-        `${char} felt: ${state.feeling || '—'}`,
-        `between them: ${state.between || '—'}`,
-        `milestones: ${passed}`,
-    ];
-    if (next) lines.push(`to become ${next.id} they still need: ${conditions(state, next.id).filter(c => !c.ok).map(c => (c.key ? `${c.key} ≥ ${c.min}` : `milestone ${c.ms}`)).join(', ') || 'nothing — only the story'}`);
-    return lines.join('\n');
+    const { rel, him, her } = state;
+    const L = [];
+    L.push('[NOW]', `status: ${rel.status || '—'}`, `dynamic: ${rel.dynamic || '—'}`, `summary: ${rel.summary || '—'}`, `outlook: ${rel.outlook || '—'}`, `shift: ${rel.shift || 'steady'}`);
+    L.push('[HIM]', `feels: ${him.feels || '—'}`, `wants: ${him.wants || '—'}`, `hides: ${him.hides || '—'}`, `feeling: ${him.feeling || '—'}${him.cause ? ` | ${him.cause}` : ''}`);
+    L.push('[HER]', `shown: ${her.shown || 'unknown'}`);
+    L.push('[OPEN]');
+    const open = (state.open || []).filter(x => !x.end);
+    if (!open.length) L.push('none');
+    for (const x of open) L.push(`${x.id} | ${x.kind} | ${x.who} | ${x.text}${x.how ? ` — now: ${x.how}` : ''}${x.private ? ' | private' : ''} | open since reading ${x.since}`);
+    const closed = recentClosed(state, 6);
+    if (closed.length) L.push('recently closed (do not add again):', ...closed.map(x => `${x.id} | ${x.kind} | ${x.text} | ${x.end}${x.how ? `: ${x.how}` : ''}`));
+    L.push('[TRAITS]');
+    if (!state.traits?.length) L.push('none');
+    for (const x of state.traits || []) L.push(`${x.id} | ${x.who} | ${x.kind} | ${x.text} | ${x.basis}`);
+    L.push('[FACTS]');
+    const facts = (state.facts || []).slice(-15);
+    if (!facts.length) L.push('none');
+    for (const f of facts) L.push(`- ${f.text}`);
+    return L.join('\n');
+}
+
+const KIND_IDS = Object.keys(KINDS).join(', ');
+const TRAIT_IDS = Object.keys(TRAITS).join(', ');
+const BASIS_IDS = Object.keys(BASIS).join(', ');
+const SHIFT_IDS = Object.keys(SHIFTS).join(' | ');
+
+function format(first, char, user) {
+    const now = first
+        ? `[NOW]
+status: <who they are to each other now, 2-5 words, no details: just met, friends, dating, married, exes…>
+dynamic: <the emotional dynamic between them, one short line>
+summary: <what is going on between them, 2-3 plain sentences>
+outlook: <where things lean under the present circumstances and why, one sentence; analysis, not a prophecy>
+[/NOW]`
+        : `[NOW] — only the lines that changed
+status: <who they are to each other, 2-5 words>
+dynamic: <emotional dynamic, one short line>
+summary: <what is going on between them now, 2-3 sentences>
+outlook: <where things lean and why>
+shift: <${SHIFT_IDS}: how the [NEW] lines moved them>
+[/NOW]`;
+    const open = first
+        ? `[OPEN] — what is already unfinished at this point (0-5 lines)
+add: <kind> | <him / her / both> | <what exactly> | <private, if the other one does not know>
+[/OPEN]`
+        : `[OPEN] — 0 or more lines; ids from memory
+add: <kind> | <him / her / both> | <what exactly> | <private, if the other one does not know>
+done: <t#> | <what exactly was done or how it was settled>
+dropped: <t#> | <why it no longer stands>
+broken: <t#> | <how the promise was broken>
+changed: <t#> | <what changed while it is still open: softened, deepened, now wants a book instead of flowers…>
+[/OPEN]`;
+    const traits = first
+        ? `[TRAITS] — his from the card (2-6 lines), hers from the persona (0-4 lines; none if the persona only describes looks); from the story only patterns already repeated, never one reaction
+add: <him / her> | <kind> | <the trait, plainly> | <basis>
+[/TRAITS]`
+        : `[TRAITS] — only a lasting pattern [NEW] revealed or changed, usually nothing; ids from memory
+add: <him / her> | <kind> | <the trait, plainly> | <basis>
+changed: <w#> | <what it is now> | <basis>
+removed: <w#> | <why it no longer holds>
+[/TRAITS]`;
+    return `${now}
+[HIM]${first ? '' : ' — only the lines that changed'}
+feels: <what ${char} feels toward ${user}, with contradictions if any>
+wants: <what he wants from her and from this relationship>
+hides: <what he keeps to himself, or none>
+feeling: <his feeling toward her now, 2-6 words> | <its cause, under 12 words>
+[/HIM]
+[HER]
+shown: <what ${user} has shown of her feelings and wishes, or unknown>
+[/HER]
+${open}
+${traits}
+[FACTS] — ${first ? 'the key events between them so far (0-5 lines)' : 'only an event [NEW] that will still matter later (usually 0, at most 2)'}: a first meeting, a confession, a kiss, a lie told or uncovered, a promise broken, a breakup, a wedding. Not ordinary actions of the scene.
+fact: <one plain sentence>
+[/FACTS]
+Kinds of open items: ${KIND_IDS}. Kinds of traits: ${TRAIT_IDS}. Basis: ${BASIS_IDS}.`;
 }
 
 /**
  * @param {object} o
- * @param {object} o.state отношения ДО этого ответа
+ * @param {object} o.state память ДО этого ответа
  * @param {boolean} o.first первое чтение
+ * @param {boolean} o.full карточка, персона и лор целиком (первое чтение, раз в 10 чтений, после правки)
  * @param {{card,persona,lore,story}} o.sources
  * @param {number} o.span сколько ответов охватывает чтение
  * @param {{feeling,cause}[]} o.notes скрытые строки основной модели за эти ответы, по порядку
  * @param {{section,task}[]} o.tasks задания модулей
  */
-export function buildHelperMessages({ state, first, span = 1, sources, notes = [], tasks = [], char, user }) {
-    const system = `You are the relationship keeper for a roleplay between ${char} (the character) and ${user} (the user's persona). You read the story and reply only with the sections the task asks for: "key: value" lines, notes in Russian, keys and ids in English.`;
+export function buildHelperMessages({ state, first, full = first, span = 1, sources, notes = [], tasks = [], char, user }) {
+    const system = `You are the relationship keeper for a roleplay between ${char} (the character, he) and ${user} (the user's persona, she). You observe and remember; you never write the story. You reply only with the sections the task asks for: "key: value" lines, notes in the story's language, keys, kinds and ids in English.`;
 
     const material = [
-        `<card name="${char}">\n${sources.card || '—'}\n</card>`,
-        `<persona name="${user}">\n${sources.persona || '—'}\n</persona>`,
+        full ? `<card name="${char}">\n${sources.card || '—'}\n</card>` : '',
+        full ? `<persona name="${user}">\n${sources.persona || '—'}\n</persona>` : '',
         sources.lore ? `<lore>\n${sources.lore}\n</lore>` : '',
+        full ? '' : `<card>Not repeated this time: what matters from the card and persona is already in memory under TRAITS.</card>`,
         `<story>\n${sources.story || '—'}\n</story>`,
-        `<record>\n${record(state, char)}\n</record>`,
+        `<memory>\n${memory(state)}\n</memory>`,
         notes.length ? `<writer_notes>\n${notes.map(n => `${char} feels: ${n.feeling}${n.cause ? ` — ${n.cause}` : ''}`).join('\n')}\n</writer_notes>` : '',
     ].filter(Boolean).join('\n\n');
 
-    const rng = k => `${AXES[k].min}…${AXES[k].max}`;
-    // что значит каждая ось: без этого помощник путал напряжение между ними с опасностью от других людей
-    const axes = `Axes — only about ${char} and ${user}, never about other people or outside danger:
-- close ${rng('close')}: how warm and trusting ${char} is toward ${user} (−100 enmity, 0 neutral or strangers, 100 family-close).
-- attr ${rng('attr')}: ${char}'s romantic and physical pull toward ${user}.
-- tension ${rng('tension')}: unresolved friction between the two of them (resentment, a quarrel, hurt). Danger, fear or conflict with anyone else is not tension between them.`;
-    const coreTask = first
-        ? `[CORE]
-First reading: describe where they stand at the end of the story so far, judging by the card, persona and story. Values are absolute. If they have only just met, close and tension stay near 0 unless they have already clashed with each other.
-stage: <stage id>
-close: <number> | <reason, a few words>
-attr: <number> | <reason>
-tension: <number> | <reason>
-feeling: <${char}'s feeling toward ${user}, 2-6 words> | <cause>
-between: <what is going on between them right now, one plain sentence>
-milestone: <ids already behind them, comma separated, or none>
-event: <+ or -> | <the most telling thing between them so far> | <why it matters to ${char}>
-[/CORE]`
-        : `[CORE]
-Judge only the lines marked [NEW]: what ${user} did and how ${char} took it. Earlier lines are background.${span > 1 ? `
-[NEW] covers ${span} replies: give the total change across all of them.` : ''}
-stage: <stage id; keep it unless the story plainly moved it>
-close: <change: +2, -5, 0> | <reason, a few words>
-attr: <change> | <reason>
-tension: <change> | <reason>
-feeling: <${char}'s feeling toward ${user}, 2-6 words> | <cause>
-between: <what is going on between them right now, one plain sentence; keep the old one if nothing changed>
-milestone: <ids that happened in [NEW], or none>
-event: <+ or -> | <what happened, one short line> | <why it pleases or bothers HIM, from his character>
-(0 to 3 event lines; skip small talk)
-[/CORE]`;
-
-    const howTo = first ? '' : `How to judge:
-- ${char}'s card decides what he values, what irritates him and what he will not tolerate. ${user} is not loved by default: he may stay indifferent, cool off or get hurt.
-- Changes are small: a nice ordinary exchange +1…+2, a real moment +3…+6; a slight, coldness or clash −3…−12 with tension rising.
-- Nothing between them happened (other people, errands): 0.
-- A milestone only if it literally happened in [NEW].`;
+    const scope = first
+        ? `First reading: fill everything from scratch, judging by the card, the persona, the opening and the story so far, as it stands at the end of the story.`
+        : `Judge only the lines marked [NEW]: what happened and how each of them took it. Earlier lines and memory are background.${span > 1 ? ` [NEW] covers ${span} replies: report the total change.` : ''} Reply only with what changed; an empty section is fine.${full ? ' The card and persona are shown in full again: add a trait only if memory does not have it yet.' : ''}`;
 
     const task = [
-        axes,
-        `Stages: ${STAGE_IDS}. The stage follows romance, not closeness alone: pals and friends are for people with no romance between them; once romantic interest is plain or confessed, use spark or a later stage.`,
-        `Milestones: ${MS_IDS}.`,
-        howTo,
+        scope,
+        HONESTY(char, user),
         STYLE(char, user),
         'Reply with these sections and nothing else:',
-        coreTask,
+        format(first, char, user),
         ...tasks.map(t => `[${t.section}]\n${names(t.task.trim(), char, user)}\n[/${t.section}]`),
     ].filter(Boolean).join('\n\n');
 

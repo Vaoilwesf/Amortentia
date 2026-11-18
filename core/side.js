@@ -89,24 +89,37 @@ function askDirect(messages, maxTokens, signal) {
 
 // #region Источники
 
-const cut = (t, n) => {
-    const s = String(t || '').replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
-    return s.length > n ? `${s.slice(0, n)}…` : s;
+const clean = t => String(t || '').replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+const cut = (t, n) => { const s = clean(t); return s.length > n ? `${s.slice(0, n)}…` : s; };
+/** Длинная карточка: начало и конец, без середины — в конце часто недостатки и особенности */
+const cutMiddle = (t, n) => {
+    const s = clean(t);
+    if (s.length <= n) return s;
+    const headLen = Math.round(n * 0.6);
+    return `${s.slice(0, headLen)}\n[…]\n${s.slice(s.length - (n - headLen))}`;
 };
-const LIMIT = { card: 2400, persona: 900, lore: 1800, msg: 900, fresh: 4000, perMsg: 700 };
+const LIMIT = { card: 8000, persona: 3000, lore: 4000, loreShort: 1500, msg: 900, fresh: 4000, perMsg: 700 };
+
+/** Отпечаток карточки и персоны: поменяли — помощник снова получает их целиком */
+export function sourcesHash(src) {
+    let h = 0;
+    const t = `${src.card}\u0001${src.persona}`;
+    for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+    return String(h);
+}
 
 /**
  * Карточка, персона, сработавшие записи лорбука и последние сообщения до upTo включительно.
  * newFrom — сообщения после этого номера помечаются [NEW]: помощник судит только их, остальное — контекст.
  */
-export async function gatherSources(upTo, depth = 10, newFrom = null) {
+export async function gatherSources(upTo, depth = 10, newFrom = null, { full = true } = {}) {
     const c = ctx();
     const sub = t => { try { return c?.substituteParams ? c.substituteParams(t) : t; } catch (e) { return t; } };
     let fields = {};
     try { fields = c?.getCharacterCardFields?.() || {}; } catch (e) { fields = {}; }
     const ch = c.characterId !== undefined ? c.characters[c.characterId] : null;
-    const card = cut(sub([fields.description ?? ch?.description, fields.personality ?? ch?.personality, fields.scenario ?? ch?.scenario].filter(Boolean).join('\n')), LIMIT.card);
-    const persona = cut(sub(fields.persona ?? c?.powerUserSettings?.persona_description ?? ''), LIMIT.persona);
+    const card = cutMiddle(sub([fields.description ?? ch?.description, fields.personality ?? ch?.personality, fields.scenario ?? ch?.scenario].filter(Boolean).join('\n')), LIMIT.card);
+    const persona = cutMiddle(sub(fields.persona ?? c?.powerUserSettings?.persona_description ?? ''), LIMIT.persona);
 
     // скрытые (/hide) — только если они новые: старые расширения памяти прячут, а новое помощник должен видеть целиком
     const isNew = i => newFrom != null && i > newFrom;
@@ -127,7 +140,7 @@ export async function gatherSources(upTo, depth = 10, newFrom = null) {
         if (c?.getWorldInfoPrompt) {
             const scan = msgs.map(m => `${m.name}: ${m.mes}`).reverse();
             const wi = await c.getWorldInfoPrompt(scan, 8192, true);
-            lore = cut(sub(wi?.worldInfoString || `${wi?.worldInfoBefore || ''}\n${wi?.worldInfoAfter || ''}`), LIMIT.lore);
+            lore = cut(sub(wi?.worldInfoString || `${wi?.worldInfoBefore || ''}\n${wi?.worldInfoAfter || ''}`), full ? LIMIT.lore : LIMIT.loreShort);
         }
     } catch (e) { lore = ''; }
 
@@ -153,7 +166,8 @@ function withNote(messages, note) {
 }
 const meaningful = t => /[\p{L}\d]/u.test(String(t || ''));
 /** Ответ, оставленный в рассуждениях (модель написала секции в «думалке» и не перенесла) */
-const blocksFrom = reasoning => (/\[CORE\]/i.test(String(reasoning || '')) ? String(reasoning).slice(String(reasoning).search(/\[CORE\]/i)) : '');
+const FIRST_SECTION = /\[(NOW|HIM|OPEN)\]/i;
+const blocksFrom = reasoning => (FIRST_SECTION.test(String(reasoning || '')) ? String(reasoning).slice(String(reasoning).search(FIRST_SECTION)) : '');
 
 /** Один запрос помощнику → текст ответа. Ошибка — с понятной причиной */
 export async function sendSide(profile, messages, signal, maxTokens = 3000) {

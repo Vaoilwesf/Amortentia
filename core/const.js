@@ -5,7 +5,7 @@
 
 export const ID = 'amortentia';
 export const OLD_IDS = ['f98j34'];           // прежние ключи: настройки с них переносятся
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 export const TITLE = 'Амортенция';           // название в меню, палочке и окне
 export const ICON = 'fa-heart-pulse';
 export const TAG = 'RL';                      // скрытая строка основной модели: <!-- RL чувство | причина -->

@@ -51,5 +51,5 @@ export function thinTagsText(prompt, rule) {
 export function tagRule(charName, userName) {
     return `[Hidden line] Close every reply with one HTML comment the reader never sees:
 <!-- RL ${charName}'s feeling toward ${userName} now, 2-6 words | its cause, under 12 words -->
-Plain everyday words, as a friend would put it: no metaphors, no poetic wording. Name a human feeling (trust, tenderness, worry, hurt, attraction, jealousy, longing), never ownership or animal instinct. Use the story's language. Nothing goes after it, and the story never refers to it.`;
+Plain everyday words, as a friend would put it: no metaphors, no poetic wording. Name the feeling as it is (trust, tenderness, guilt, worry, hurt, attraction, jealousy, a wish to control); never romanticise it. Use the story's language. Nothing goes after it, and the story never refers to it.`;
 }

@@ -1,121 +1,63 @@
 /*
- * Движок отношений {{char}} и {{user}}: стадии, шкалы, вехи, напряжение, разбор ответа помощника.
+ * Память пары {{char}} и {{user}} (версия 3): без шкал, стадий и порогов.
  * Чистые функции над обычным JSON — ничего не импортирует, проверяется в Node (tests/engine.test.mjs).
  *
- * Две оси карты отношений:
- *   close — близость: доверие, «свой человек»   (−100 вражда … 100 родные)
- *   attr  — влечение: тяга, романтика           (0 … 100)
- * И напряжение между ними (0 — без напряжения … 100 — на грани разрыва): обиды копятся и сами стихают, если их не подпитывать.
- * Помощник присылает СДВИГИ за ход; движок режет их потолком. Стадия меняется, только когда выполнены её условия:
- * обе оси и нужные вехи.
+ * Что хранится (всё — текст помощника, по событиям):
+ *   rel    — отношения сейчас: фактическое положение, динамика, что происходит, куда склоняются, направление;
+ *   him    — что он чувствует к ней, чего хочет, что скрывает, короткое чувство для строки в чате;
+ *   her    — только то, что она показала (пусто — «пока неясно»);
+ *   open   — незавершённое: намерения, планы, обещания, обиды, тайны… с id t1, t2 и итогом;
+ *   traits — личности и слабости обоих с id w1, w2 и основанием (карточка, видно в РП, предположение);
+ *   facts  — что реально произошло; не исчезает и не переписывается;
+ *   events — журнал изменений по чтениям (карточка «События»).
+ * Движок ничего не считает: сливает ответ помощника со старой памятью по id, отсеивает повторы,
+ * не даёт закрыть то, чего нет, и держит списки в разумных размерах.
  */
 
 // #region Справочники
 
-export const AXES = {
-    close: { label: 'Близость', min: -100, max: 100, up: 6, down: 12 },
-    attr: { label: 'Влечение', min: 0, max: 100, up: 6, down: 12 },
-    tension: { label: 'Напряжение', min: 0, max: 100, up: 20, down: 15, calm: 3 },
+/** Виды незавершённого: подпись, по-английски для промптов и чем закрывается «done» */
+export const KINDS = {
+    intent: { label: 'намерение', en: 'intent', done: 'сделал' },
+    plan: { label: 'план', en: 'plan', done: 'состоялось' },
+    wish: { label: 'желание', en: 'wish', done: 'сбылось' },
+    promise: { label: 'обещание', en: 'promise', done: 'сдержал' },
+    grudge: { label: 'обида', en: 'grudge', done: 'прошла' },
+    conflict: { label: 'конфликт', en: 'conflict', done: 'разрешился' },
+    secret: { label: 'тайна', en: 'secret', done: 'раскрыта' },
+    lie: { label: 'ложь', en: 'lie', done: 'раскрыта' },
+    question: { label: 'вопрос', en: 'open question', done: 'прояснилось' },
+};
+/** Чем закончился пункт (open — ещё висит) */
+export const ENDS = {
+    done: { label: 'сделано', sign: 1 },
+    dropped: { label: 'передумал', sign: 0 },
+    broken: { label: 'нарушено', sign: -1 },
+};
+export const WHO = { him: 'его', her: 'её', both: 'общее' };
+
+/** Виды черт личности */
+export const TRAITS = {
+    weakness: { label: 'слабость', en: 'weakness' },
+    fear: { label: 'страх', en: 'fear' },
+    need: { label: 'потребность', en: 'need' },
+    boundary: { label: 'граница', en: 'boundary' },
+    trigger: { label: 'раздражает', en: 'trigger' },
+    value: { label: 'ценит', en: 'values' },
+    trait: { label: 'черта', en: 'trait' },
+};
+/** Откуда известно */
+export const BASIS = { card: 'из карточки', persona: 'из персоны', seen: 'видно в РП', guess: 'предположение' };
+
+/** Направление последнего изменения */
+export const SHIFTS = {
+    closer: { label: 'сближаются', en: 'growing closer', sign: 1, arrow: '↗' },
+    apart: { label: 'отдаляются', en: 'drifting apart', sign: -1, arrow: '↘' },
+    steady: { label: 'без перемен', en: 'steady', sign: 0, arrow: '→' },
+    mixed: { label: 'противоречиво', en: 'mixed', sign: 0, arrow: '↕' },
 };
 
-export const MILESTONES = {
-    meeting: 'Познакомились',
-    first_date: 'Первое свидание',
-    first_kiss: 'Первый поцелуй',
-    confession: 'Признались в чувствах',
-    family: 'Познакомились с семьёй',
-    moved_in: 'Съехались',
-    proposal: 'Предложение',
-    wedding: 'Свадьба',
-    breakup: 'Разошлись',
-    reconcile: 'Помирились',
-};
-
-/** Стадии по порядку. need — пороги осей, ms — нужные вехи */
-export const STAGES = [
-    { id: 'unknown', label: 'Незнакомы', icon: 'fa-user-secret', need: {}, ms: [] },
-    { id: 'met', label: 'Знакомы', icon: 'fa-handshake-simple', need: {}, ms: ['meeting'] },
-    { id: 'pals', label: 'Приятели', icon: 'fa-mug-hot', need: { close: 15 }, ms: ['meeting'] },
-    { id: 'friends', label: 'Близкие друзья', icon: 'fa-user-group', need: { close: 40 }, ms: ['meeting'] },
-    { id: 'spark', label: 'Искра', icon: 'fa-fire-flame-curved', need: { close: 10, attr: 30 }, ms: ['meeting'] },
-    { id: 'courting', label: 'Ухаживание', icon: 'fa-seedling', need: { close: 20, attr: 45 }, ms: ['first_date'] },
-    { id: 'together', label: 'Вместе', icon: 'fa-heart', need: { close: 45, attr: 55 }, ms: ['confession'] },
-    { id: 'betrothed', label: 'Обручены', icon: 'fa-ring', need: { close: 65, attr: 55 }, ms: ['proposal'] },
-    { id: 'wed', label: 'Супруги', icon: 'fa-house-chimney-window', need: { close: 60, attr: 40 }, ms: ['wedding'] },
-];
-export const APART = { id: 'apart', label: 'Разошлись', icon: 'fa-heart-crack', need: {}, ms: ['breakup'] };
-export const STAGE = Object.fromEntries([...STAGES, APART].map(s => [s.id, s]));
-export const orderOf = id => STAGES.findIndex(s => s.id === id);
-
-/** Напряжение между ними — простыми словами, без метафор (id остались прежние: на них завязаны записи и тесты) */
-export const WEATHER = [
-    { max: 9, id: 'clear', label: 'спокойно', en: 'calm', icon: 'fa-check' },
-    { max: 29, id: 'cloudy', label: 'лёгкое недопонимание', en: 'slight friction', icon: 'fa-minus' },
-    { max: 49, id: 'windy', label: 'обида', en: 'resentment', icon: 'fa-face-frown' },
-    { max: 69, id: 'storm', label: 'ссора', en: 'open conflict', icon: 'fa-bolt' },
-    { max: 100, id: 'tempest', label: 'на грани разрыва', en: 'on the verge of breaking', icon: 'fa-heart-crack' },
-];
-export const weatherOf = v => WEATHER.find(w => v <= w.max) || WEATHER[WEATHER.length - 1];
-
-/** Оси словами для окна: просто и без повтора названия шкалы («Близость — близко» нельзя) */
-export function closeWord(v) {
-    if (v <= -60) return 'враждуют';
-    if (v <= -25) return 'неприязнь';
-    if (v < 0) return 'холодно';
-    if (v < 15) return 'нейтрально';
-    if (v < 35) return 'тепло';
-    if (v < 60) return 'доверяет ей';
-    if (v < 80) return 'глубоко доверяет';
-    return 'родной человек';
-}
-export function attrWord(v) {
-    if (v < 10) return 'не тянет';
-    if (v < 30) return 'интерес';
-    if (v < 50) return 'нравится';
-    if (v < 70) return 'влюблён';
-    if (v < 90) return 'сильно влюблён';
-    return 'глубоко влюблён';
-}
-
-/**
- * Пометки помощника и основной модели — только человеческие чувства. Собственничество, «инстинкты», животное
- * поведение отбрасываем, даже если модель их написала: вместо них остаётся прежняя пометка.
- */
-const NOT_HUMAN = /собственни|присво|хищн|звер|животн|инстинкт|самец|самк|территори|помет(ить|ил)|добыч|первобытн|альф[аы](?![а-яё])|(^|[\s,(«"])(моя|моё|мой)([\s,.!»")]|$)|(её|ее)\s+сво(ей|ю)|possess|predat|feral|prey|claim|mine\b/i;
-export const isHumanNote = t => !!String(t || '').trim() && !NOT_HUMAN.test(String(t));
-
-/** То же по-английски — для промптов (промпты на английском, вывод на русском) */
-export function closeWordEn(v) {
-    if (v <= -60) return 'hostile';
-    if (v <= -25) return 'dislike';
-    if (v < 0) return 'cold';
-    if (v < 15) return 'neutral';
-    if (v < 35) return 'warm';
-    if (v < 60) return 'close';
-    if (v < 80) return 'very close';
-    return 'family-close';
-}
-export function attrWordEn(v) {
-    if (v < 10) return 'none';
-    if (v < 30) return 'mild interest';
-    if (v < 50) return 'attracted';
-    if (v < 70) return 'falling in love';
-    if (v < 90) return 'deeply in love';
-    return 'madly in love';
-}
-
-/** Четверть карты: как это выглядит со стороны */
-export function zoneOf(close, attr) {
-    const warm = close >= 20, drawn = attr >= 40;
-    if (close <= -25) return drawn ? 'тянет к врагу' : 'чужие, даже враги';
-    if (warm && drawn) return 'любовь';
-    if (warm) return 'дружба';
-    if (drawn) return 'тянет, но не доверяет';
-    return 'пока чужие';
-}
-
-const PATH_LEN = 10;
-const MAX_EVENTS = 40;
+const MAX = { open: 30, closed: 12, traits: 24, facts: 80, events: 60, text: 240, long: 600 };
 
 // #endregion
 
@@ -123,23 +65,24 @@ const MAX_EVENTS = 40;
 
 export function createState() {
     return {
-        v: 2,
+        v: 3,
         ready: false,        // первое чтение было
-        turn: 0,
-        stage: 'unknown',
-        close: 0, attr: 0, tension: 0,
-        path: [],            // последние точки на карте: [[close, attr], …]
-        feeling: '', cause: '',
-        between: '',         // что сейчас между ними — одной простой фразой
-        milestones: {},      // id → номер хода
-        events: [],          // [{ turn, sign, text, why }]
-        last: null,          // что изменил последний прочитанный ответ
-        mods: {},            // состояние модулей
+        turn: 0,             // номер чтения
+        rel: { status: '', dynamic: '', summary: '', outlook: '', shift: 'steady' },
+        him: { feels: '', wants: '', hides: '', feeling: '', cause: '' },
+        her: { shown: '' },
+        open: [],            // [{ id, kind, who, text, private, since, touched, end, how, endTurn }]
+        traits: [],          // [{ id, who, kind, text, basis, since, touched }]
+        facts: [],           // [{ turn, text }]
+        events: [],          // [{ turn, sign, text }]
+        seq: { t: 0, w: 0 },
+        full: { turn: 0, hash: '' },   // когда помощник последний раз видел карточку и персону целиком
+        last: null,          // что изменило последнее чтение
+        mods: {},
     };
 }
 
 export const clone = s => JSON.parse(JSON.stringify(s));
-const fit = (v, key) => Math.max(AXES[key].min, Math.min(AXES[key].max, Math.round(v)));
 
 // #endregion
 
@@ -166,159 +109,280 @@ export function kv(line) {
     const m = String(line).match(/^([A-Za-z_]+)\s*[:=]\s*(.*)$/);
     return m ? [m[1].toLowerCase(), m[2].trim()] : [null, line];
 }
-const withWhy = v => { const i = v.indexOf('|'); return i < 0 ? [v.trim(), ''] : [v.slice(0, i).trim(), v.slice(i + 1).trim()]; };
-const numberIn = v => { const m = String(v).replace(/[−–]/g, '-').match(/[-+]?\d+(?:[.,]\d+)?/); return m ? Number(m[0].replace(',', '.')) : null; };
-const signIn = v => (/^\s*(\+|plus|плюс)/i.test(v) ? 1 : /^\s*(-|−|–|minus|минус)/i.test(v) ? -1 : 0);
 
-/** Секция CORE → { stage, close, attr, tension, feeling, cause, between, events, milestones } */
-export function parseCore(lines) {
-    const core = { stage: null, close: null, attr: null, tension: null, feeling: '', cause: '', between: '', events: [], milestones: [] };
-    for (const line of lines || []) {
-        const [key, val] = kv(line);
-        if (!key) continue;
-        if (key === 'stage') {
-            const id = val.toLowerCase().match(/[a-z_]+/)?.[0];
-            if (STAGE[id]) core.stage = id;
-        } else if (key in AXES) {
-            const [v, why] = withWhy(val);
-            const n = numberIn(v);
-            if (n !== null) core[key] = { v: n, why };
-        } else if (key === 'feeling') {
-            const [f, c] = withWhy(val);
-            core.feeling = f.replace(/^["«]|["»]$/g, '');
-            core.cause = c;
-        } else if (key === 'between') {
-            core.between = val.replace(/^["«]|["»]$/g, '').trim();
-        } else if (key === 'event') {
-            const parts = val.split('|').map(s => s.trim());
-            const sign = signIn(parts[0]);
-            const rest = /^([+\-−–0]|plus|minus|neutral)$/i.test(parts[0]) ? parts.slice(1) : parts;
-            if (rest[0]) core.events.push({ sign, text: rest[0], why: rest[1] || '' });
-        } else if (key === 'milestone') {
-            for (const id of val.toLowerCase().split(/[,\s]+/)) if (MILESTONES[id]) core.milestones.push(id);
+const unquote = s => String(s || '').trim().replace(/^["«“]|["»”]$/g, '').trim();
+/** «ничего не изменилось» — поле не трогаем */
+const EMPTY = /^(|-|—|–|none|same|unchanged|no change|n\/a|нет|без изменений|прежнее)$/i;
+const said = v => !EMPTY.test(unquote(v).replace(/[.\s]+$/, ''));
+const parts = v => String(v).split('|').map(x => x.trim());
+const idOf = (v, letter) => { const m = String(v).match(new RegExp(`\\b${letter}\\s*(\\d+)\\b`, 'i')); return m ? `${letter}${m[1]}` : null; };
+const oneOf = (v, dict, fallback) => { const k = String(v || '').toLowerCase().match(/[a-z]+/)?.[0]; return k && dict[k] ? k : fallback; };
+
+/** Секции ядра → изменения: { now, him, her, open: [op], traits: [op], facts: [text] } */
+export function parseMemory(sections) {
+    const out = { now: {}, him: {}, her: {}, open: [], traits: [], facts: [] };
+    for (const line of sections.NOW || []) {
+        const [k, v] = kv(line);
+        if (!k || !said(v)) continue;
+        if (k === 'shift') out.now.shift = oneOf(v, SHIFTS, 'steady');
+        else if (['status', 'dynamic', 'summary', 'outlook'].includes(k)) out.now[k] = unquote(v);
+    }
+    for (const line of sections.HIM || []) {
+        const [k, v] = kv(line);
+        if (!k || !said(v)) continue;
+        if (k === 'feeling') { const [f, c] = parts(v); out.him.feeling = unquote(f); out.him.cause = unquote(c || ''); }
+        else if (['feels', 'wants', 'hides'].includes(k)) out.him[k] = unquote(v);
+    }
+    for (const line of sections.HER || []) {
+        const [k, v] = kv(line);
+        if (k === 'shown' && said(v)) out.her.shown = /^unknown|^unclear|^неясно|^пока неясно/i.test(unquote(v)) ? '' : unquote(v);
+    }
+    for (const line of sections.OPEN || []) {
+        const [k, v] = kv(line);
+        if (!k || !said(v)) continue;
+        const p = parts(v);
+        if (k === 'add') {
+            // add: kind | whose | text | private
+            const kind = oneOf(p[0], KINDS, null);
+            const who = oneOf(p[1], WHO, null);
+            const text = unquote(kind ? (who ? p[2] : p[1]) : p[0]);
+            const rest = p.slice(kind ? (who ? 3 : 2) : 1).join(' ');
+            if (text) out.open.push({ op: 'add', kind: kind || 'intent', who: who || 'him', text, private: /private|secret|hidden|only|не знает|тайно/i.test(rest) });
+        } else if (['done', 'dropped', 'broken', 'changed'].includes(k)) {
+            const id = idOf(p[0], 't');
+            if (id) out.open.push({ op: k, id, text: unquote(p.slice(1).join(' | ')) });
         }
     }
-    return core;
+    for (const line of sections.TRAITS || []) {
+        const [k, v] = kv(line);
+        if (!k || !said(v)) continue;
+        const p = parts(v);
+        if (k === 'add') {
+            // add: whose | kind | text | basis
+            const who = oneOf(p[0], WHO, null);
+            const kind = oneOf(who ? p[1] : p[0], TRAITS, null);
+            const at = (who ? 1 : 0) + (kind ? 1 : 0);
+            const text = unquote(p[at]);
+            if (text) out.traits.push({ op: 'add', who: who === 'both' ? 'him' : who || 'him', kind: kind || 'trait', text, basis: oneOf(p[at + 1], BASIS, 'seen') });
+        } else if (k === 'changed' || k === 'removed') {
+            const id = idOf(p[0], 'w');
+            const tail = p.slice(1);
+            const basis = tail.length > 1 && BASIS[oneOf(tail[tail.length - 1], BASIS, '')] ? oneOf(tail.pop(), BASIS, '') : '';
+            // «changed: w2 | seen» — только основание
+            const only = tail.length === 1 && BASIS[oneOf(tail[0], BASIS, '')] && tail[0].trim().split(/\s+/).length === 1;
+            if (id) out.traits.push({ op: k, id, text: only ? '' : unquote(tail.join(' | ')), basis: only ? oneOf(tail[0], BASIS, '') : basis });
+        }
+    }
+    for (const line of sections.FACTS || []) {
+        const [k, v] = kv(line);
+        const text = unquote(k === 'fact' ? v : k ? '' : line);
+        if (text && said(text)) out.facts.push(text);
+    }
+    return out;
 }
 
 // #endregion
 
-// #region Стадии
+// #region Повторы
 
-/** Условия стадии с отметкой, что выполнено: [{ text, ok }] */
-export function conditions(state, stageId) {
-    const st = STAGE[stageId];
-    if (!st) return [];
-    const list = [];
-    for (const [k, min] of Object.entries(st.need)) list.push({ text: `${AXES[k].label.toLowerCase()} от ${min}`, ok: state[k] >= min, key: k, min });
-    for (const ms of st.ms) list.push({ text: MILESTONES[ms], ok: state.milestones?.[ms] != null, ms });
-    // из «Разошлись» назад — только после примирения позже расставания
-    if (state.stage === 'apart' && stageId !== 'apart') {
-        list.push({ text: MILESTONES.reconcile, ok: (state.milestones.reconcile ?? -1) > (state.milestones.breakup ?? -1), ms: 'reconcile' });
-    }
-    return list;
-}
-export const canReach = (state, stageId) => conditions(state, stageId).every(c => c.ok);
-
-/** Куда дальше: следующая стадия по порядку (у «Разошлись» — снова «Ухаживание») */
-export function nextStage(state) {
-    if (state.stage === 'apart') return STAGE.courting;
-    return STAGES[orderOf(state.stage) + 1] || null;
-}
-
-/** Насколько близка следующая стадия, 0…1: оси — по доле пути до порога, вехи — есть или нет */
-export function nextProgress(state) {
-    const next = nextStage(state);
-    if (!next) return 1;
-    const list = conditions(state, next.id);
-    if (!list.length) return 1;
-    const part = c => {
-        if (c.ok) return 1;
-        if (c.key) { const lo = c.key === 'close' ? Math.min(0, state.close) : 0; return Math.max(0, (state[c.key] - lo) / (c.min - lo || 1)); }
-        return 0;
-    };
-    return list.reduce((a, c) => a + part(c), 0) / list.length;
+/** Слова без окончаний: «выставку» и «выставка» — одно */
+const stems = t => new Set(String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\d\s]/gu, ' ').split(/\s+/).filter(w => w.length > 2).map(w => w.slice(0, w.length > 5 ? 5 : 4)));
+/** Почти одно и то же по смыслу слов */
+export function similar(a, b) {
+    const A = stems(a), B = stems(b);
+    if (!A.size || !B.size) return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+    let both = 0;
+    for (const w of A) if (B.has(w)) both++;
+    return both / Math.min(A.size, B.size) >= 0.8 && both / Math.max(A.size, B.size) >= 0.6;
 }
 
 // #endregion
 
 // #region Ход
 
+const short = (t, n = MAX.text) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+
 /**
- * Применить разобранную секцию CORE к состоянию до ответа → новое состояние (prev не меняется).
- * first — первое чтение: значения абсолютные, стадия любая, вехи нижних стадий считаются пройденными.
- * tag — скрытая строка основной модели { feeling, cause }: чувство берём у неё.
- * span — сколько ответов охватывает это чтение (помощник читает раз в несколько ответов):
- *        во столько раз шире потолок сдвига и столько раз стихает напряжение.
+ * Применить ответ помощника к памяти до ответа → новая память (prev не меняется).
+ * first — первое чтение: всё заполняется с нуля, операции над id не имеют смысла и пропускаются.
+ * tag — скрытая строка основной модели { feeling, cause }: короткое чувство берём у неё.
+ * span — сколько ответов охватывает чтение (для журнала).
+ * fullHash — помощник видел карточку и персону целиком (отпечаток их текста).
  */
-export function applyTurn(prev, core, { first = false, tag = null, span = 1 } = {}) {
-    span = Math.max(1, Math.min(10, Math.round(span) || 1));
+export function applyTurn(prev, mem, { first = false, tag = null, span = 1, fullHash = '' } = {}) {
     const s = clone(prev);
     const turn = s.turn = (s.turn || 0) + 1;
-    const moved = [];
-    const from = s.stage;
+    s.seq ??= { t: 0, w: 0 };
+    const changes = [];      // [{ sign, text }] — карточка «События»
+    const skipped = [];      // что отброшено и почему — для журнала
+    const was = { status: s.rel.status, shift: s.rel.shift };
 
-    const fresh = [];
-    for (const id of core.milestones || []) {
-        const again = id === 'breakup' || id === 'reconcile';
-        if (s.milestones[id] != null && !again) continue;
-        // помириться можно только после расставания, а расстаться — только если были парой; обычная ссора — не то и не другое
-        if (id === 'reconcile' && !(s.milestones.breakup != null && (s.milestones.reconcile ?? -1) < s.milestones.breakup)) continue;
-        if (id === 'breakup' && !first && orderOf(s.stage) < orderOf('courting') && s.stage !== 'apart') continue;
-        s.milestones[id] = turn;
-        fresh.push(id);
-    }
+    // отношения сейчас и чувства: пусто — не трогаем
+    for (const [k, v] of Object.entries(mem.now || {})) s.rel[k] = k === 'shift' ? v : short(v, k === 'summary' || k === 'outlook' ? MAX.long : MAX.text);
+    if (!mem.now?.shift && !first) s.rel.shift = 'steady';
+    for (const [k, v] of Object.entries(mem.him || {})) s.him[k] = short(v, k === 'feeling' ? 80 : k === 'cause' ? 140 : MAX.long);
+    if ('shown' in (mem.her || {})) s.her.shown = short(mem.her.shown, MAX.long);
+    if (tag?.feeling) { s.him.feeling = short(tag.feeling, 80); s.him.cause = short(tag.cause || '', 140); }
+    if (!first && s.rel.status && was.status && s.rel.status !== was.status) changes.push({ sign: SHIFTS[s.rel.shift]?.sign || 0, text: `Теперь: ${s.rel.status}` });
 
-    for (const key of Object.keys(AXES)) {
-        const ax = AXES[key];
-        const said = core[key];
-        const was = s[key];
-        if (first) {
-            if (said) s[key] = fit(said.v, key);
-        } else {
-            let d = said ? Math.max(-ax.down * span, Math.min(ax.up * span, said.v)) : 0;
-            if (key === 'tension' && d <= 0) d = Math.min(d, -ax.calm * span);   // не подпитали — стихает
-            s[key] = fit(was + d, key);
+    // незавершённое
+    const byId = id => s.open.find(x => x.id === id);
+    for (const op of mem.open || []) {
+        if (op.op === 'add') {
+            const twin = s.open.find(x => !x.end && similar(x.text, op.text));
+            if (twin) { twin.touched = turn; skipped.push(`повтор ${twin.id}`); continue; }
+            const item = { id: `t${++s.seq.t}`, kind: op.kind, who: op.who, text: short(op.text), private: !!op.private, since: turn, touched: turn, end: '', how: '', endTurn: null };
+            s.open.push(item);
+            if (!first) changes.push({ sign: op.kind === 'grudge' || op.kind === 'conflict' || op.kind === 'lie' ? -1 : 0, text: `${cap(KINDS[op.kind].label)}: ${item.text}` });
+            continue;
         }
-        if (s[key] !== was) moved.push({ key, delta: s[key] - was, why: said?.why || (key === 'tension' && !said ? 'стихает' : '') });
+        if (first) { skipped.push(`${op.op} ${op.id} в первом чтении`); continue; }
+        const item = byId(op.id);
+        if (!item) { skipped.push(`${op.op} ${op.id}: нет такого`); continue; }
+        if (item.end) { skipped.push(`${op.op} ${op.id}: уже закрыт`); continue; }
+        item.touched = turn;
+        if (op.op === 'changed') {
+            if (op.text && !similar(op.text, item.text)) { item.how = short(op.text); changes.push({ sign: 0, text: `${cap(KINDS[item.kind].label)} — ${item.how}` }); }
+            continue;
+        }
+        // нарушить можно только обещание; у остального «нарушено» — это «не случилось»
+        const end = op.op === 'broken' && item.kind !== 'promise' ? 'dropped' : op.op;
+        item.end = end;
+        item.how = short(op.text);
+        item.endTurn = turn;
+        const word = end === 'done' ? KINDS[item.kind].done : ENDS[end].label;
+        changes.push({ sign: end === 'done' && (item.kind === 'secret' || item.kind === 'lie') ? -1 : ENDS[end].sign, text: `${cap(KINDS[item.kind].label)} «${item.text}» — ${word}${item.how ? `: ${item.how}` : ''}` });
+        // нарушенное обещание и раскрытая тайна — это уже факт
+        if (end === 'broken') addFact(s, `Нарушил обещание: ${item.text}${item.how ? ` — ${item.how}` : ''}`, turn);
+        if (end === 'done' && (item.kind === 'secret' || item.kind === 'lie')) addFact(s, `Раскрылось: ${item.text}`, turn);
     }
 
-    let blocked = null;
+    // личности и слабости
+    for (const op of mem.traits || []) {
+        if (op.op === 'add') {
+            const twin = s.traits.find(x => x.who === op.who && similar(x.text, op.text));
+            if (twin) {
+                twin.touched = turn;
+                if (twin.basis === 'guess' && op.basis !== 'guess') twin.basis = op.basis;     // догадка подтвердилась
+                skipped.push(`повтор ${twin.id}`);
+                continue;
+            }
+            const item = { id: `w${++s.seq.w}`, who: op.who, kind: op.kind, text: short(op.text), basis: op.basis, since: turn, touched: turn };
+            s.traits.push(item);
+            if (!first) changes.push({ sign: 0, text: `${op.who === 'her' ? 'О ней' : 'О нём'}: ${item.text}` });
+            continue;
+        }
+        if (first) continue;
+        const i = s.traits.findIndex(x => x.id === op.id);
+        if (i < 0) { skipped.push(`${op.op} ${op.id}: нет такого`); continue; }
+        const item = s.traits[i];
+        if (op.op === 'removed') {
+            s.traits.splice(i, 1);
+            changes.push({ sign: 0, text: `${item.who === 'her' ? 'Она' : 'Он'} больше не так: ${item.text}${op.text ? ` — ${op.text}` : ''}` });
+        } else {
+            if (op.text && !similar(op.text, item.text)) { changes.push({ sign: 0, text: `${item.who === 'her' ? 'Она' : 'Он'}: ${short(op.text)} (было: ${item.text})` }); item.text = short(op.text); }
+            if (op.basis) item.basis = op.basis;
+            item.touched = turn;
+        }
+    }
+
+    // факты: не больше двух за чтение — это вехи истории, а не пересказ сцены
+    for (const f of (mem.facts || []).slice(0, first ? 6 : 2)) {
+        if (addFact(s, f, turn) && !first) changes.push({ sign: 0, text: short(f) });
+    }
+
+    // размеры: открытое не теряем, закрытого держим немного, факты — самые свежие
+    const openNow = s.open.filter(x => !x.end);
+    const closed = s.open.filter(x => x.end).sort((a, b) => b.endTurn - a.endTurn).slice(0, MAX.closed);
+    s.open = [...openNow.slice(-MAX.open), ...closed.reverse()];
+    s.traits = s.traits.slice(-MAX.traits);
+    s.facts = s.facts.slice(-MAX.facts);
+
     if (first) {
-        if (core.stage) s.stage = core.stage;
-        const upto = s.stage === 'apart' ? orderOf('courting') : orderOf(s.stage);
-        const implied = STAGES.slice(0, upto + 1).flatMap(x => x.ms).concat(s.stage === 'apart' ? ['breakup'] : []);
-        for (const ms of implied) s.milestones[ms] ??= turn;
-    } else if (fresh.includes('breakup') && orderOf(s.stage) >= orderOf('courting')) {
-        s.stage = 'apart';
-    } else if (core.stage && core.stage !== s.stage) {
-        const want = core.stage;
-        if (want === 'apart') {
-            if (s.milestones.breakup != null) s.stage = 'apart';
-        } else if (s.stage === 'apart' || orderOf(want) > orderOf(s.stage)) {
-            if (canReach(s, want)) s.stage = want;
-            else blocked = { stage: want, missing: conditions(s, want).filter(c => !c.ok).map(c => c.text) };
-        } else {
-            s.stage = STAGES[Math.max(orderOf(want), orderOf(s.stage) - 1)].id;   // вниз — на ступень за ход
-        }
+        changes.push({ sign: 0, text: s.rel.status ? `Начало: ${s.rel.status}` : 'Первое чтение' });
     }
+    if (fullHash) s.full = { turn, hash: fullHash };
 
-    // чувство: из скрытой строки основной модели, иначе от помощника; «собственничество» и т. п. не берём
-    const fromTag = isHumanNote(tag?.feeling) && isHumanNote(tag?.cause || 'ок');
-    const fromCore = isHumanNote(core.feeling);
-    if (fromTag || fromCore) {
-        s.feeling = String(fromTag ? tag.feeling : core.feeling).trim().slice(0, 80);
-        s.cause = String(fromTag ? tag.cause || '' : core.cause || '').slice(0, 140);
-    }
-    if (isHumanNote(core.between)) s.between = core.between.slice(0, 180);
-
-    const events = (core.events || []).slice(0, 5).map(e => ({ turn, sign: e.sign, text: String(e.text).slice(0, 200), why: String(e.why || '').slice(0, 200) }));
-    s.events = [...(s.events || []), ...events].slice(-MAX_EVENTS);
-    s.path = [...(s.path || []), [s.close, s.attr]].slice(-PATH_LEN);
-
-    const score = moved.reduce((a, m) => a + (m.key === 'tension' ? -m.delta / 2 : m.delta), 0);
-    s.last = { turn, first, span, moved, events, milestones: fresh, from, to: s.stage, blocked, trend: first ? 0 : Math.sign(Math.round(score)), mods: [] };
+    s.events = [...(s.events || []), ...changes.map(c => ({ turn, sign: c.sign, text: short(c.text) }))].slice(-MAX.events);
+    s.last = { turn, first, span, changes, skipped, shift: s.rel.shift, mods: [] };
     s.ready = true;
+    return s;
+}
+
+const cap = t => (t ? t[0].toUpperCase() + t.slice(1) : t);
+
+function addFact(s, text, turn) {
+    const t = short(text);
+    if (!t || s.facts.some(f => similar(f.text, t))) return false;
+    s.facts.push({ turn, text: t });
+    return true;
+}
+
+// #endregion
+
+// #region Что показывать
+
+/** Открытые пункты по живости: сначала тронутые недавно, обиды и обещания — выше */
+const WEIGHT = { grudge: 3, conflict: 3, promise: 2, lie: 2, secret: 1 };
+export function liveOpen(state, n = 5) {
+    return (state.open || []).filter(x => !x.end)
+        .sort((a, b) => (b.touched + (WEIGHT[b.kind] || 0)) - (a.touched + (WEIGHT[a.kind] || 0)))
+        .slice(0, n);
+}
+/** Закрытые за последние несколько чтений */
+export const recentClosed = (state, within = 3) => (state.open || []).filter(x => x.end && state.turn - x.endTurn < within);
+
+/** Слабые места одного из них: слабости, страхи, раздражители, границы, потребности */
+const SORE = ['weakness', 'fear', 'trigger', 'boundary', 'need'];
+export const soreSpots = (state, who, n = 3) => (state.traits || []).filter(x => x.who === who && SORE.includes(x.kind)).sort((a, b) => b.touched - a.touched).slice(0, n);
+
+// #endregion
+
+// #region Перенос старых записей (v2: стадии и шкалы)
+
+const OLD_STATUS = {
+    unknown: 'Незнакомы', met: 'Знакомы', pals: 'Приятели', friends: 'Друзья', spark: 'Пока не определились',
+    courting: 'Он ухаживает за ней', together: 'Встречаются', betrothed: 'Помолвлены', wed: 'Женаты', apart: 'Расстались',
+};
+const OLD_MS = {
+    meeting: 'Познакомились', first_date: 'Первое свидание', first_kiss: 'Первый поцелуй', confession: 'Признались в чувствах',
+    family: 'Познакомились с семьёй', moved_in: 'Съехались', proposal: 'Предложение', wedding: 'Свадьба', breakup: 'Расстались', reconcile: 'Помирились',
+};
+const oldClose = v => (v <= -60 ? 'вражда' : v <= -25 ? 'неприязнь' : v < 0 ? 'холодно' : v < 15 ? 'держатся нейтрально' : v < 35 ? 'тепло' : v < 60 ? 'доверяет ей' : v < 80 ? 'глубоко доверяет' : 'родной человек');
+const oldAttr = v => (v < 10 ? '' : v < 30 ? 'интерес' : v < 50 ? 'она ему нравится' : v < 70 ? 'влюблён' : 'сильно влюблён');
+const oldTension = v => (v < 10 ? '' : v < 30 ? 'лёгкое недопонимание' : v < 50 ? 'обида' : v < 70 ? 'ссора' : 'на грани разрыва');
+
+/** Любая старая запись → память v3. Уже v3 — как есть. Числа остаются в legacy только для журнала */
+export function upgrade(old) {
+    if (!old || typeof old !== 'object') return createState();
+    if (old.v === 3) return old;
+    const s = createState();
+    s.ready = !!old.ready;
+    s.turn = old.turn || 0;
+    s.legacy = { stage: old.stage, close: old.close, attr: old.attr, tension: old.tension };
+    if (old.ready) {
+        s.rel.status = OLD_STATUS[old.stage] || '';
+        const dyn = [oldClose(old.close || 0), oldAttr(old.attr || 0), oldTension(old.tension || 0)].filter(Boolean).join(', ');
+        s.rel.dynamic = cap(dyn);
+        s.rel.summary = old.between || '';
+        s.rel.shift = old.last?.trend > 0 ? 'closer' : old.last?.trend < 0 ? 'apart' : 'steady';
+        s.him.feeling = old.feeling || '';
+        s.him.cause = old.cause || '';
+        for (const [id, t] of Object.entries(old.milestones || {})) if (OLD_MS[id]) s.facts.push({ turn: t, text: OLD_MS[id] });
+        s.facts.sort((a, b) => a.turn - b.turn);
+        s.events = (old.events || []).map(e => ({ turn: e.turn, sign: e.sign || 0, text: short(e.why ? `${e.text} — ${e.why}` : e.text) })).slice(-MAX.events);
+    }
+    // «Вкус» → черты: что ценит в ней, что раздражает, чего не простит
+    const taste = old.mods?.taste;
+    if (taste) {
+        const put = (kind, list, prefix = '') => { for (const x of list || []) s.traits.push({ id: `w${++s.seq.w}`, who: 'him', kind, text: short(prefix + x), basis: 'card', since: s.turn, touched: s.turn }); };
+        put('value', taste.likes, 'В ней: ');
+        put('trigger', taste.dislikes);
+        put('boundary', taste.never, 'Не простит: ');
+    }
+    s.mods = { ...(old.mods || {}) };
+    delete s.mods.taste;
+    delete s.mods.realism;
     return s;
 }
 

@@ -1,92 +1,198 @@
-// node --test tests/engine.test.mjs — движок и скрытая строка без таверны
+// node --test tests/ — память пары, скрытая строка, промпты, перенос и откат свайпа без таверны
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyTurn, conditions, createState, nextProgress, nextStage, parseCore, parseSections, weatherOf, zoneOf } from '../core/engine.js';
+import { applyTurn, createState, liveOpen, parseMemory, parseSections, similar, upgrade } from '../core/engine.js';
 import { readTag, thinTags, thinTagsText, withoutTags } from '../core/tag.js';
 
-const core = text => parseCore(parseSections(text).CORE);
-const first = text => applyTurn(createState(), core(text), { first: true });
+const mem = text => parseMemory(parseSections(text));
+const first = text => applyTurn(createState(), mem(text), { first: true, fullHash: 'h1' });
+const next = (s, text, o = {}) => applyTurn(s, mem(text), o);
+
+const START = `[NOW]
+status: Знакомы
+dynamic: Взаимный интерес
+summary: Познакомились после спектакля, он проводил её до метро.
+outlook: Если встретятся снова, интерес может перерасти в симпатию.
+[/NOW]
+[HIM]
+feels: Любопытство, ему с ней легко
+wants: Увидеть её снова
+hides: none
+feeling: любопытство и лёгкость | долгий разговор
+[/HIM]
+[HER]
+shown: Ей было весело
+[/HER]
+[OPEN]
+add: promise | him | прийти на её выставку в субботу
+add: intent | him | купить ей цветы | private
+[/OPEN]
+[TRAITS]
+add: him | weakness | серьёзные разговоры переводит в шутку | card
+add: her | need | важна ясность | persona
+[/TRAITS]
+[FACTS]
+fact: Познакомились после спектакля
+[/FACTS]`;
 
 test('секции: с закрывающими и без, мусор вокруг, звёздочки и маркеры', () => {
-    const s = parseSections('Вот:\n```\n[CORE]\nstage: friends\n- close: +2 | шутка\n[/CORE]\n[TASTE]\n**likes**: смех\n```');
-    assert.deepEqual(s.CORE, ['stage: friends', 'close: +2 | шутка']);
+    const s = parseSections('Вот:\n```\n[NOW]\nstatus: Друзья\n- dynamic: тепло\n[/NOW]\n[TASTE]\n**likes**: смех\n```');
+    assert.deepEqual(s.NOW, ['status: Друзья', 'dynamic: тепло']);
     assert.deepEqual(s.TASTE, ['likes: смех']);
-    assert.deepEqual(parseSections('[CORE]\na: 1\n[TASTE]\nb: 2').TASTE, ['b: 2']);
+    assert.deepEqual(parseSections('[NOW]\na: 1\n[HIM]\nb: 2').HIM, ['b: 2']);
 });
 
-test('первое чтение: значения как есть, стадия любая, вехи нижних стадий пройдены', () => {
-    const s = first('[CORE]\nstage: wed\nclose: 70 | давно вместе\nattr: 60\ntension: 10\nfeeling: нежность | утро');
-    assert.equal(s.stage, 'wed');
-    assert.equal(s.close, 70);
-    for (const ms of ['meeting', 'first_date', 'confession', 'proposal', 'wedding']) assert.ok(s.milestones[ms] != null, ms);
-    assert.equal(s.feeling, 'нежность');
-    assert.deepEqual(s.path, [[70, 60]]);
+test('первое чтение заполняет всё: id по порядку, тайное помечено, основание у черт', () => {
+    const s = first(START);
+    assert.equal(s.rel.status, 'Знакомы');
+    assert.equal(s.him.feeling, 'любопытство и лёгкость');
+    assert.equal(s.him.hides, '');                                   // none — не записываем
+    assert.equal(s.her.shown, 'Ей было весело');
+    assert.deepEqual(s.open.map(x => [x.id, x.kind, x.private]), [['t1', 'promise', false], ['t2', 'intent', true]]);
+    assert.deepEqual(s.traits.map(x => [x.id, x.who, x.basis]), [['w1', 'him', 'card'], ['w2', 'her', 'persona']]);
+    assert.equal(s.facts.length, 1);
+    assert.equal(s.full.hash, 'h1');
+    assert.ok(s.ready);
 });
 
-test('сдвиг за ход режется потолком', () => {
-    let s = first('[CORE]\nstage: met\nclose: 10\nattr: 5');
-    s = applyTurn(s, core('[CORE]\nclose: +40 | чудесный вечер\nattr: +60'));
-    assert.equal(s.close, 16);
-    assert.equal(s.attr, 11);
-    assert.equal(s.last.trend, 1);
-    assert.equal(s.path.length, 2);
+test('честность: её «unknown» — пусто; ничего не изменилось — поле прежнее', () => {
+    let s = first(START);
+    s = next(s, '[HER]\nshown: unknown\n[/HER]\n[HIM]\nwants: same\nfeels: —\n[/HIM]');
+    assert.equal(s.her.shown, '');
+    assert.equal(s.him.wants, 'Увидеть её снова');
+    assert.equal(s.him.feels, 'Любопытство, ему с ней легко');
+    assert.equal(s.rel.shift, 'steady');
 });
 
-test('погода стихает сама', () => {
-    let s = first('[CORE]\nstage: friends\nclose: 40\ntension: 30');
-    s = applyTurn(s, core('[CORE]\nclose: 0'));
-    assert.equal(s.tension, 27);
-    assert.equal(weatherOf(s.tension).id, 'cloudy');
-    assert.equal(weatherOf(70).id, 'tempest');
+test('намерение не становится событием само; закрывается только по id и один раз', () => {
+    let s = first(START);
+    s = next(s, '[OPEN]\nchanged: t2 | хочет подарить книгу, а не цветы\n[/OPEN]');
+    const t2 = s.open.find(x => x.id === 't2');
+    assert.equal(t2.end, '');                                        // изменилось, но всё ещё намерение
+    assert.equal(t2.how, 'хочет подарить книгу, а не цветы');
+    assert.equal(s.facts.length, 1);                                 // фактом не стало
+    s = next(s, '[OPEN]\ndone: t9 | что-то\ndropped: t2 | забыл\n[/OPEN]');
+    assert.ok(s.last.skipped.some(x => x.includes('t9')));
+    assert.equal(s.open.find(x => x.id === 't2').end, 'dropped');
+    s = next(s, '[OPEN]\ndone: t2 | всё-таки купил\n[/OPEN]');
+    assert.ok(s.last.skipped.some(x => x.includes('уже закрыт')));
+    assert.equal(s.open.find(x => x.id === 't2').end, 'dropped');
 });
 
-test('«Вместе» без признания нельзя; с признанием можно', () => {
-    let s = first('[CORE]\nstage: courting\nclose: 60\nattr: 70');
-    s = applyTurn(s, core('[CORE]\nstage: together\nclose: +1'));
-    assert.equal(s.stage, 'courting');
-    assert.deepEqual(s.last.blocked.missing, ['Признались в чувствах']);
-    s = applyTurn(s, core('[CORE]\nstage: together\nmilestone: confession, first_kiss'));
-    assert.equal(s.stage, 'together');
+test('нарушенное обещание — факт и событие; «нарушить» намерение нельзя — оно просто не случилось', () => {
+    let s = first(START);
+    s = next(s, '[NOW]\nshift: apart\n[/NOW]\n[OPEN]\nbroken: t1 | не пришёл и не предупредил\nbroken: t2 | не купил\n[/OPEN]');
+    assert.equal(s.open.find(x => x.id === 't1').end, 'broken');
+    assert.equal(s.open.find(x => x.id === 't2').end, 'dropped');
+    assert.ok(s.facts.some(f => f.text.startsWith('Нарушил обещание: прийти на её выставку')));
+    assert.ok(s.last.changes.some(c => c.sign < 0));
+    assert.equal(s.rel.shift, 'apart');
 });
 
-test('расставание → «Разошлись»; назад только после примирения', () => {
-    let s = first('[CORE]\nstage: together\nclose: 50\nattr: 60');
-    s = applyTurn(s, core('[CORE]\nclose: -12\ntension: +20\nmilestone: breakup'));
-    assert.equal(s.stage, 'apart');
-    assert.equal(nextStage(s).id, 'courting');
-    assert.ok(conditions(s, 'courting').some(c => c.ms === 'reconcile' && !c.ok));
-    assert.equal(applyTurn(s, core('[CORE]\nstage: courting')).stage, 'apart');
-    s = applyTurn(s, core('[CORE]\nstage: courting\nmilestone: reconcile'));
-    assert.equal(s.stage, 'courting');
+test('обида не закрывается одним «прости»: changed оставляет её открытой', () => {
+    let s = first(START);
+    s = next(s, '[OPEN]\nadd: grudge | her | обида из-за пропущенной выставки\n[/OPEN]');
+    const id = s.open.find(x => x.kind === 'grudge').id;
+    s = next(s, `[OPEN]\nchanged: ${id} | приняла извинение, но сказала «посмотрим»\n[/OPEN]`);
+    const g = s.open.find(x => x.id === id);
+    assert.equal(g.end, '');
+    assert.equal(liveOpen(s, 1)[0].id, id);                          // обида — самое живое в заметке
 });
 
-test('вниз — по ступени за ход', () => {
-    let s = first('[CORE]\nstage: friends\nclose: 40');
-    s = applyTurn(s, core('[CORE]\nstage: unknown\nclose: -12'));
-    assert.equal(s.stage, 'pals');
+test('повторы не копятся: тот же пункт и та же черта второй раз не добавляются', () => {
+    let s = first(START);
+    s = next(s, '[OPEN]\nadd: promise | him | прийти на выставку в субботу\n[/OPEN]\n[TRAITS]\nadd: him | weakness | серьёзные разговоры переводит в шутки | seen\n[/TRAITS]');
+    assert.equal(s.open.length, 2);
+    assert.equal(s.traits.length, 2);
+    assert.ok(similar('купить ей цветы', 'Купить цветы ей'));
+    assert.ok(!similar('купить ей цветы', 'прийти на выставку'));
+    // догадка подтвердилась в сцене
+    s = next(s, '[TRAITS]\nadd: him | weakness | обещает больше, чем может выполнить | guess\n[/TRAITS]');
+    s = next(s, '[TRAITS]\nadd: him | weakness | обещает больше, чем может выполнить | seen\n[/TRAITS]');
+    assert.equal(s.traits.filter(x => x.text.startsWith('обещает')).length, 1);
+    assert.equal(s.traits.find(x => x.text.startsWith('обещает')).basis, 'seen');
 });
 
-test('насколько близка следующая стадия', () => {
-    const s = first('[CORE]\nstage: friends\nclose: 40\nattr: 15');
-    assert.equal(nextStage(s).id, 'spark');
-    const p = nextProgress(s);
-    assert.ok(p > 0.5 && p < 1, String(p));
-    assert.equal(zoneOf(40, 15), 'дружба');
-    assert.equal(zoneOf(60, 70), 'любовь');
+test('черты меняются и уходят по id', () => {
+    let s = first(START);
+    s = next(s, '[TRAITS]\nchanged: w1 | начал говорить прямо, без шуток | seen\nremoved: w2 | теперь спокойно ждёт\n[/TRAITS]');
+    assert.equal(s.traits.find(x => x.id === 'w1').text, 'начал говорить прямо, без шуток');
+    assert.ok(!s.traits.some(x => x.id === 'w2'));
 });
 
-test('события и знаки', () => {
-    const c = core('[CORE]\nevent: + | подарила книгу | он любит читать\nevent: - | перебила его\nevent: просто разговор');
-    assert.deepEqual(c.events.map(e => e.sign), [1, -1, 0]);
-    assert.equal(c.events[0].why, 'он любит читать');
+test('скрытая строка основной модели — свежее чувство; нездоровое называется прямо, без фильтра', () => {
+    let s = first(START);
+    s = next(s, '[HIM]\nfeeling: ревность | она смеялась с другим\n[/HIM]');
+    assert.equal(s.him.feeling, 'ревность');
+    s = next(s, '[HIM]\nfeeling: тревога | ссора\n[/HIM]', { tag: { feeling: 'хочет контролировать её', cause: 'поздно вернулась' } });
+    assert.equal(s.him.feeling, 'хочет контролировать её');
 });
 
-test('цифровые и неразрывные пробелы → обычные', () => {
-    assert.deepEqual(readTag('Текст ответа\n<!-- RL безумная любовь | попросила прощения -->'), { feeling: 'безумная любовь', cause: 'попросила прощения' });
-    assert.equal(core('[CORE]\nfeeling: тепло и тревога').feeling, 'тепло и тревога');
+test('свадьба — не конец, расставание — не возврат: память продолжается, реализм напоминает', async () => {
+    const realism = (await import('../modules/realism/index.js')).default;
+    let s = first(START);
+    s = next(s, '[NOW]\nstatus: Женаты\nshift: closer\n[/NOW]\n[FACTS]\nfact: Поженились\n[/FACTS]');
+    s = next(s, '[OPEN]\nadd: plan | both | съездить к её родителям\n[/OPEN]');
+    assert.equal(s.open.filter(x => !x.end).length, 3);
+    assert.ok(realism.inject({ state: s }).includes('ordinary days'));
+    s = next(s, '[NOW]\nstatus: Расстались\nshift: apart\n[/NOW]');
+    const text = realism.inject({ state: s });
+    assert.ok(text.includes('does not come back by itself') && !text.includes('ordinary days'));
+    assert.ok(realism.inject({ state: createState() }).includes('People do not change'));
 });
 
-test('скрытая строка: чтение, текст без неё', () => {
+test('перенос записи 0.3: стадия, шкалы словами, вехи — факты, «Вкус» — черты', () => {
+    const old = {
+        v: 2, ready: true, turn: 7, stage: 'together', close: 50, attr: 60, tension: 35, feeling: 'нежность', cause: 'утро',
+        between: 'помирились после ссоры', milestones: { meeting: 1, confession: 5 }, events: [{ turn: 5, sign: 1, text: 'признался', why: 'давно хотел' }],
+        last: { trend: 1 }, mods: { taste: { likes: ['смех'], dislikes: ['ложь'], never: ['измену'] }, realism: {} },
+    };
+    const s = upgrade(old);
+    assert.equal(s.v, 3);
+    assert.equal(s.rel.status, 'Встречаются');
+    assert.equal(s.rel.dynamic, 'Доверяет ей, влюблён, обида');
+    assert.equal(s.rel.summary, 'помирились после ссоры');
+    assert.equal(s.rel.shift, 'closer');
+    assert.deepEqual(s.facts.map(f => f.text), ['Познакомились', 'Признались в чувствах']);
+    assert.deepEqual(s.traits.map(x => x.kind), ['value', 'trigger', 'boundary']);
+    assert.equal(s.mods.taste, undefined);
+    assert.equal(s.legacy.close, 50);
+    assert.equal(upgrade(s), s);                                     // v3 не трогаем
+    assert.equal(upgrade(null).v, 3);
+});
+
+test('откат свайпа: память берётся с ответа, который сейчас на экране', async () => {
+    const chat = [];
+    const meta = {};
+    globalThis.SillyTavern = { getContext: () => ({ chat, chatMetadata: meta, extensionSettings: {}, saveChat() {} }) };
+    const { putRecord, printOf, stateBefore, stateAfter } = await import('../core/store.js');
+    const s0 = first(START);
+    chat.push({ is_user: true, mes: 'привет' }, { is_user: false, mes: 'Ответ один', swipe_id: 0, extra: {} });
+    putRecord(chat[1], printOf(chat[1].mes), s0);
+    chat.push({ is_user: true, mes: 'суббота' }, { is_user: false, mes: 'Он забыл про выставку', swipe_id: 0, extra: {} });
+    const broken = next(s0, '[OPEN]\nbroken: t1 | не пришёл\n[/OPEN]');
+    putRecord(chat[3], printOf(chat[3].mes), broken);
+    assert.equal(stateAfter(3).open.find(x => x.id === 't1').end, 'broken');
+    // свайп: другой текст — записи нет, память — как до ответа
+    chat[3].swipe_id = 1;
+    chat[3].mes = 'Он пришёл с цветами';
+    assert.equal(stateAfter(3).open.find(x => x.id === 't1').end, '');
+    assert.equal(stateBefore(3).turn, s0.turn);
+    const kept = next(stateBefore(3), '[OPEN]\ndone: t1 | пришёл с цветами\n[/OPEN]');
+    putRecord(chat[3], printOf(chat[3].mes), kept);
+    assert.equal(stateAfter(3).open.find(x => x.id === 't1').end, 'done');
+    // вернулись на первый свайп — снова нарушено
+    chat[3].swipe_id = 0;
+    chat[3].mes = 'Он забыл про выставку';
+    assert.equal(stateAfter(3).open.find(x => x.id === 't1').end, 'broken');
+    // старая запись 0.3 на сообщении переносится при чтении
+    chat[1].extra.amortentia[printOf(chat[1].mes)].state = { v: 2, ready: true, turn: 1, stage: 'met', close: 5, attr: 10, tension: 0, milestones: { meeting: 1 } };
+    assert.equal(stateAfter(1).rel.status, 'Знакомы');
+    delete globalThis.SillyTavern;
+});
+
+test('скрытая строка: чтение, текст без неё, особые пробелы', () => {
+    assert.deepEqual(readTag('Текст ответа\n<!-- RL\u2002вина и нежность | пропустил выставку -->'), { feeling: 'вина и нежность', cause: 'пропустил выставку' });
     assert.equal(readTag('просто текст'), null);
     assert.equal(withoutTags('Он ушёл.<!-- RL a | b -->').trim(), 'Он ушёл.');
 });
@@ -106,24 +212,36 @@ test('в промпте остаются две последние строки,
     assert.ok(!out.includes('RL 1') && out.includes('RL 2') && out.includes('RL 3') && out.endsWith(rule));
 });
 
-test('чтение раз в несколько ответов: потолок и затихание — на все ответы', () => {
-    let s = first('[CORE]\nstage: met\nclose: 10\nattr: 5\ntension: 30');
-    const three = applyTurn(s, core('[CORE]\nclose: +40\nattr: +5'), { span: 3 });
-    assert.equal(three.close, 28);     // 10 + 6×3
-    assert.equal(three.attr, 10);
-    assert.equal(three.tension, 21);   // стихает 3×3
-    assert.equal(three.last.span, 3);
-    assert.equal(applyTurn(s, core('[CORE]\nclose: +100'), { span: 99 }).close, 70);   // не больше 10 ответов за раз
+test('заметка для основной модели: по-английски обёртка, по делу, без чисел и с правилом инициативы', async () => {
+    const { buildInject } = await import('../core/prompt.js');
+    let s = first(START);
+    s = next(s, '[OPEN]\nbroken: t1 | не пришёл\n[/OPEN]');
+    const text = buildInject(s, 'Фома', 'Вера');
+    assert.ok(text.startsWith('[Фома & Вера — private notes'));
+    assert.ok(text.includes('Where things stand: Знакомы — Взаимный интерес.'));
+    assert.ok(text.includes('intent: купить ей цветы (Вера doesn\'t know)'));
+    assert.ok(text.includes('just settled, broken promise: прийти на её выставку в субботу — не пришёл'));
+    assert.ok(text.includes('Sore spots: his — серьёзные разговоры переводит в шутку; hers — важна ясность.'));
+    assert.ok(text.includes('He owes Вера nothing'));
+    assert.ok(!/\d/.test(text.replace(/[\u0400-\u04FF][^\n]*/g, '')), 'без чисел');
+    s.her.shown = '';
+    assert.ok(buildInject(s, 'Фома', 'Вера').includes('Вера, as she has shown it: unclear so far'));
+    assert.equal(buildInject(createState(), 'A', 'B'), '');
 });
 
-test('реализм: правила всегда, непройденные вехи — по паре', async () => {
-    const realism = (await import('../modules/realism/index.js')).default;
-    assert.ok(realism.inject({ state: createState() }).includes('Realistic relationship'));
-    const s = first('[CORE]\nstage: courting\nclose: 30\nattr: 50\ntension: 40');
-    const text = realism.inject({ state: s });
-    assert.ok(text.includes('Not yet between them: a first kiss, confessing feelings, meeting each other\'s family'));
-    assert.ok(text.includes('unresolved tension'));
-    assert.ok(!text.includes('no romantic pull'));
+test('задание помощнику: служебный текст по-английски; карточка целиком — только когда нужно', async () => {
+    const { buildHelperMessages } = await import('../core/prompt.js');
+    const s = first(START);
+    const sources = { card: 'КАРТОЧКА', persona: 'ПЕРСОНА', lore: '', story: '[NEW] Вера: привет' };
+    const [sys, user] = buildHelperMessages({ state: s, first: false, full: false, sources, char: 'Char', user: 'User' });
+    assert.ok(!user.content.includes('КАРТОЧКА') && user.content.includes('Not repeated this time'));
+    assert.ok(user.content.includes('t1 | promise | him |'));
+    const service = (sys.content + user.content).replace(/<story>[\s\S]*?<\/memory>/, '');
+    assert.ok(!/[а-яё]/i.test(service), service.match(/.{0,40}[а-яё].{0,40}/i)?.[0]);
+    const [, full] = buildHelperMessages({ state: s, first: false, full: true, sources, char: 'Char', user: 'User' });
+    assert.ok(full.content.includes('КАРТОЧКА') && full.content.includes('ПЕРСОНА'));
+    const [, firstMsg] = buildHelperMessages({ state: createState(), first: true, sources, char: 'Char', user: 'User' });
+    assert.ok(firstMsg.content.includes('КАРТОЧКА') && firstMsg.content.includes('First reading'));
 });
 
 test('журнал: ключи, ссылки, адреса, почта, пути, профили и имена вычищаются', async () => {
@@ -145,54 +263,7 @@ test('журнал: ключи, ссылки, адреса, почта, пути
 
 test('журнал: устройство ответа помощника без его текста', async () => {
     const { shapeOf } = await import('../core/reader.js');
-    const shape = shapeOf(parseSections('[CORE]\nstage: courting\nclose: +4 | она призналась в любви\nfeeling: нежность | поцелуй\nevent: + | поцеловал её | давно хотел\nevent: - | ссора\nmilestone: first_kiss\n[TASTE]\nlikes: смех'));
-    assert.ok(shape.includes('event×2') && shape.includes('close=+4') && shape.includes('milestone=first_kiss') && shape.includes('[TASTE] likes'));
-    for (const text of ['призналась', 'нежность', 'поцеловал', 'ссора', 'смех']) assert.ok(!shape.includes(text), text);
-});
-
-test('вкус в скрытом блоке: без двойных точек, по три пункта', async () => {
-    const taste = (await import('../modules/taste/index.js')).default;
-    const text = taste.inject({ mod: { verdict: 'Идеально подходит.', likes: ['a', 'b', 'c', 'd'], dislikes: ['x.'], never: ['n1', 'n2', 'n3'] } });
-    assert.ok(!text.includes('..'), text);
-    assert.ok(text.includes('He likes in her: a; b; c.') && !text.includes('; d'));
-    assert.ok(text.includes('Would not forgive: n1; n2.'));
-    assert.equal(taste.ask({ state: { turn: 4 }, mod: { verdict: 'да' }, first: false }), '');
-    assert.ok(taste.ask({ state: { turn: 6 }, mod: { verdict: 'да' }, first: false }).length > 0);
-});
-
-test('промпты на английском: в скрытом блоке и записи для помощника нет русских служебных слов', async () => {
-    const { buildInject, buildHelperMessages } = await import('../core/prompt.js');
-    const s = first('[CORE]\nstage: courting\nclose: 30\nattr: 50\ntension: 40');
-    const inject = buildInject(s, 'Char', 'User');
-    assert.ok(/Closeness: warm/.test(inject) && /pull toward User: falling in love/.test(inject), inject);
-    const [sys, user] = buildHelperMessages({ state: s, first: false, sources: {}, char: 'Char', user: 'User' });
-    const service = (sys.content + user.content).replace(/<card[\s\S]*?<\/story>/, '');
-    assert.ok(!/[а-яё]/i.test(service), service.match(/.{0,40}[а-яё].{0,40}/i)?.[0]);
-});
-
-test('«помирились» — только после расставания, «разошлись» — только для пары', () => {
-    let s = first('[CORE]\nstage: friends\nclose: 45\nattr: 35');
-    s = applyTurn(s, core('[CORE]\nclose: +2\nmilestone: reconcile'));
-    assert.equal(s.milestones.reconcile, undefined);
-    s = applyTurn(s, core('[CORE]\nclose: -5\nmilestone: breakup'));
-    assert.equal(s.milestones.breakup, undefined);
-    assert.equal(s.stage, 'friends');
-    let p = first('[CORE]\nstage: together\nclose: 60\nattr: 70');
-    p = applyTurn(p, core('[CORE]\nclose: -12\nmilestone: breakup'));
-    assert.equal(p.stage, 'apart');
-    p = applyTurn(p, core('[CORE]\nclose: +3\nmilestone: reconcile'));
-    assert.ok(p.milestones.reconcile > 0);
-});
-
-test('«между ними» читается; «собственничество» и «инстинкты» не попадают в чувство', async () => {
-    const { isHumanNote } = await import('../core/engine.js');
-    let s = first('[CORE]\nstage: friends\nclose: 45\nattr: 35\nfeeling: доверие и нежность | разговор\nbetween: договорились встретиться вечером');
-    assert.equal(s.between, 'договорились встретиться вечером');
-    s = applyTurn(s, core('[CORE]\nclose: +1\nfeeling: игривое собственничество | шутка'));
-    assert.equal(s.feeling, 'доверие и нежность');                         // плохое не взяли — осталось прежнее
-    s = applyTurn(s, core('[CORE]\nclose: +1\nfeeling: ревность | шутка про плавки'), );
-    assert.equal(s.feeling, 'ревность');
-    s = applyTurn(s, core('[CORE]\nclose: +1\nfeeling: тревога | ссора'), { tag: { feeling: 'хищный интерес', cause: 'взгляд' } });
-    assert.equal(s.feeling, 'тревога');                                     // скрытая строка плохая — берём помощника
-    assert.ok(isHumanNote('Тепло и благодарность') && !isHumanNote('Она моя') && !isHumanNote('Он считает её своей'));
+    const shape = shapeOf(parseSections('[NOW]\nstatus: Встречаются\nshift: closer\n[HIM]\nfeeling: нежность | поцелуй\n[OPEN]\nadd: promise | him | позвонить вечером\ndone: t3 | позвонил\n[TRAITS]\nchanged: w2 | стал прямее'));
+    assert.ok(shape.includes('shift=closer') && shape.includes('+promise') && shape.includes('done=t3') && shape.includes('changed=w2'), shape);
+    for (const text of ['Встречаются', 'нежность', 'позвонить', 'позвонил', 'прямее']) assert.ok(!shape.includes(text), text);
 });

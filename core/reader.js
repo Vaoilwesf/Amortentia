@@ -1,5 +1,5 @@
 /*
- * Чтение: помощник читает историю, ядро и модули применяют его секции, запись ложится на ответ.
+ * Чтение: помощник читает историю и прежнюю память, ядро и модули применяют его секции, запись ложится на ответ.
  * Приветствие не читается — всё начинается с первого ответа на сообщение игрока (как в Hearthtide).
  * Дальше помощник читает раз в N ответов (настройка «Читает историю»): за один запрос — все ответы с прошлого
  * чтения, со всеми скрытыми строками основной модели. Один запрос, сколько бы модулей ни было включено.
@@ -8,13 +8,16 @@ import { ctx, shortName } from './const.js';
 import { log } from './log.js';
 import { settings, isActive } from './settings.js';
 import { activeModules, call, modState } from './modules.js';
-import { applyTurn, parseCore, parseSections } from './engine.js';
+import { applyTurn, parseMemory, parseSections } from './engine.js';
 import { buildHelperMessages } from './prompt.js';
-import { gatherSources, reasonOf, resolveProfile, sendSide } from './side.js';
+import { gatherSources, reasonOf, resolveProfile, sendSide, sourcesHash } from './side.js';
 import { readTag } from './tag.js';
 import { isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, printOf, putRecord, repliesSince, saveChat, stateBefore } from './store.js';
 
 let job = null;                 // { index, ctl }
+const FULL_EVERY = 10;          // раз во столько чтений помощник снова видит карточку и персону целиком
+const SECTIONS = ['NOW', 'HIM', 'HER', 'OPEN', 'TRAITS', 'FACTS'];
+const hasMemory = sections => SECTIONS.some(k => k in sections);
 const history = [];             // последние чтения — для «У меня проблема!» (без текста, только устройство)
 export const readHistory = () => history.slice();
 const exchanges = [];           // три последних запроса к помощнику целиком — только для подробного журнала
@@ -27,9 +30,8 @@ function remember(entry) {
     if (history.length > 12) history.shift();
 }
 
-/** Устройство ответа помощника без его текста: секции, ключи, сдвиги числами, id вех и стадий */
+/** Устройство ответа помощника без его текста: секции, ключи, направление, id пунктов и их виды */
 export function shapeOf(sections) {
-    const keep = new Set(['close', 'attr', 'tension', 'stage', 'milestone']);
     return Object.entries(sections).map(([name, lines]) => {
         const counts = new Map();
         const vals = [];
@@ -37,10 +39,11 @@ export function shapeOf(sections) {
             const m = String(line).match(/^([A-Za-z_]+)\s*[:=]\s*(.*)$/);
             const key = m ? m[1].toLowerCase() : '?';
             counts.set(key, (counts.get(key) || 0) + 1);
-            if (m && keep.has(key) && name === 'CORE') {
-                const v = key === 'stage' || key === 'milestone' ? (m[2].toLowerCase().match(/[a-z_,\s]+/)?.[0] || '').replace(/\s+/g, '').slice(0, 60) : (m[2].match(/^[\s]*[-+−–]?\d+/)?.[0] || '?').trim();
-                vals.push(`${key}=${v}`);
-            }
+            if (!m) continue;
+            const first = m[2].split('|')[0].trim().toLowerCase();
+            if (name === 'NOW' && key === 'shift') vals.push(`shift=${first.match(/[a-z]+/)?.[0] || '?'}`);
+            else if ((name === 'OPEN' || name === 'TRAITS') && key !== 'add') vals.push(`${key}=${first.match(/^[tw]\d+/)?.[0] || '?'}`);
+            else if ((name === 'OPEN' || name === 'TRAITS') && key === 'add') vals.push(`+${first.match(/^[a-z]+/)?.[0] || '?'}`);
         }
         const keys = [...counts].map(([k, n]) => (n > 1 ? `${k}×${n}` : k)).join(', ');
         return `[${name}] ${keys}${vals.length ? ` (${vals.join(' ')})` : ''}`;
@@ -119,12 +122,17 @@ async function run(index, signal, mine = {}) {
     // помощник видит всё новое целиком плюс немного истории до него
     const newFrom = first ? null : (lastRead >= 0 ? lastRead : lastUserBefore(index) - 1);
     const need = newFrom === null ? 0 : index - newFrom + 2;
-    const sources = await gatherSources(index, Math.max(first ? 20 : depth, need), newFrom);
-    const messages = buildHelperMessages({ state: before, first, span, sources, notes, tasks, char: shortName(c.name2), user: shortName(c.name1) });
+    // карточка и персона целиком — в первом чтении, раз в FULL_EVERY чтений и сразу после их правки
+    let full = first || (before.turn || 0) - (before.full?.turn || 0) >= FULL_EVERY - 1;
+    const sources = await gatherSources(index, Math.max(first ? 20 : depth, need), newFrom, { full });
+    const hash = sourcesHash(sources);
+    if (!full && before.full?.hash && before.full.hash !== hash) full = true;
+    if (!full && !before.full?.hash) full = true;     // старая запись (до 0.4): карточку целиком помощник ещё не видел
+    const messages = buildHelperMessages({ state: before, first, full, span, sources, notes, tasks, char: shortName(c.name2), user: shortName(c.name1) });
 
     const model = profile.model || (profile.direct ? 'текущее подключение таверны' : 'профиль без модели');
-    log.info(`ответ #${index}${first ? ' (первое чтение)' : `, ответов с прошлого чтения: ${span}`}: ${model}; скрытых строк: ${notes.length}; модулей: ${mods.length}`);
-    const entry = { index, first, span, notes: notes.length, model, ok: false, error: '', ms: null, len: null, shape: '' };
+    log.info(`ответ #${index}${first ? ' (первое чтение)' : `, ответов с прошлого чтения: ${span}`}${full ? ', карточка целиком' : ''}: ${model}; скрытых строк: ${notes.length}; модулей: ${mods.length}`);
+    const entry = { index, first, full, span, notes: notes.length, model, ok: false, error: '', ms: null, len: null, shape: '' };
     mine.entry = entry;
     remember(entry);
     const exchange = { time: entry.time, index, model, messages, text: null, error: '' };
@@ -132,16 +140,24 @@ async function run(index, signal, mine = {}) {
     exchanges.push(exchange);
     if (exchanges.length > 3) exchanges.shift();
     const t0 = Date.now();
-    const text = await sendSide(profile, messages, signal);
+    let text = await sendSide(profile, messages, signal);
+    let sections = parseSections(text);
+    // сломанный ответ (нет ни одной нашей секции) — один повтор с напоминанием о формате
+    if (!hasMemory(sections) && !signal.aborted) {
+        log.warn(`ответ #${index}: помощник ответил не по формату — повторяю`);
+        const again = messages.map(m => ({ ...m }));
+        again[again.length - 1].content += '\n\nYour previous reply did not use the sections. Reply again with the [NOW] [HIM] [HER] [OPEN] [TRAITS] [FACTS] sections exactly as described, and nothing else.';
+        text = await sendSide(profile, again, signal);
+        sections = parseSections(text);
+    }
     exchange.text = text;
     entry.ms = Date.now() - t0;
     entry.len = text.length;
     if (signal.aborted) { entry.error = 'отменено'; return; }
 
-    const sections = parseSections(text);
     entry.shape = shapeOf(sections);
-    if (!sections.CORE?.length) throw new Error('в ответе помощника нет секции [CORE]');
-    const after = applyTurn(before, parseCore(sections.CORE), { first, tag, span });
+    if (!hasMemory(sections)) throw new Error('в ответе помощника нет секций памяти ([NOW], [HIM], [OPEN]…)');
+    const after = applyTurn(before, parseMemory(sections), { first, tag, span, fullHash: full ? hash : '' });
 
     for (const m of mods) {
         const lines = sections[m.section] || [];
@@ -159,6 +175,6 @@ async function run(index, signal, mine = {}) {
     putRecord(msg, print, after);
     entry.ok = true;
     saveChat();
-    const moved = after.last.moved.map(x => `${x.key} ${x.delta > 0 ? '+' : ''}${x.delta}`).join(', ');
-    log.info(`ответ #${index}: ${after.stage}${after.last.blocked ? ` (не пустили в ${after.last.blocked.stage})` : ''}; ${moved || 'без сдвигов'}`);
+    const open = after.open.filter(x => !x.end).length;
+    log.info(`ответ #${index}: изменений ${after.last.changes.length}, направление ${after.rel.shift}; открыто ${open}, черт ${after.traits.length}, фактов ${after.facts.length}${after.last.skipped.length ? `; отброшено: ${after.last.skipped.join(', ')}` : ''}`);
 }

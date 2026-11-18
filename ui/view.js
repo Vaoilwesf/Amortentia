@@ -1,41 +1,43 @@
 /*
- * Как выглядят отношения — дизайн Smoked Glass (концепт подруги), акценты пепельно-розовые.
- *   В чате — одна строка (lineHtml): точка, стадия, чувство, напряжение (если есть), тренд; нажатие открывает окно.
- *   В окне (windowHtml): «Ваша пара» — аватары и стадия; «Сейчас» и «Показатели»; «События» и «До „…“»;
- *   панели модулей. Вкладка «Помощь» — helpHtml. Подпись и кнопка внизу окна — footOf.
+ * Как выглядит память пары — дизайн Smoked Glass (концепт подруги), акценты пепельно-розовые.
+ *   В чате — одна строка (lineHtml): точка, отношения, чувство, стрелка направления; нажатие открывает окно.
+ *   В окне (windowHtml): «Ваша пара» — аватары, отношения и динамика; «Что между ними сейчас» и куда движутся;
+ *   что чувствует он и что показала она; незавершённое и слабые места; события; панели модулей.
+ *   Вкладка «Помощь» — helpHtml. Подпись и кнопка внизу окна — footOf.
  * Значки — только Font Awesome. Только строки HTML; кнопки помечены data-rl-act и ловятся в index.js.
  */
 import { TITLE, esc, icon } from '../core/const.js';
-import { MILESTONES, STAGE, attrWord, closeWord, conditions, nextStage, weatherOf, zoneOf } from '../core/engine.js';
+import { BASIS, KINDS, SHIFTS, TRAITS } from '../core/engine.js';
 import { activeModules, call, modState } from '../core/modules.js';
 
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
 const replies = n => (n % 10 === 1 && n % 100 !== 11 ? 'ответ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'ответа' : 'ответов');
-const signed = n => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
+const SHIFT_ICON = { closer: ['am-up', 'fa-arrow-trend-up'], apart: ['am-down', 'fa-arrow-trend-down'], steady: ['am-flat', 'fa-arrow-right'], mixed: ['am-flat', 'fa-arrows-up-down'] };
 
 // #region Строка в чате
 
 /**
- * Инфоблок в чате — одна строка: точка, стадия, чувство чара, напряжение (если есть), тренд. Нажатие открывает окно.
+ * Инфоблок в чате — одна строка: точка, отношения, чувство, стрелка направления. Нажатие открывает окно.
  * @param {object} st { reading, error, live }
  */
 export function lineHtml(state, st) {
-    const stage = STAGE[state.stage] || STAGE.unknown;
     const ready = state.ready && !st.error && !st.reading;
     let label, sub, dot = '';
     if (st.reading) { label = TITLE; sub = 'читаю историю…'; dot = ' rl-dot-busy'; }
     else if (st.error) { label = TITLE; sub = 'помощник не ответил'; dot = ' rl-dot-bad'; }
     else if (!state.ready) { label = TITLE; sub = 'ещё не прочитано'; dot = ' rl-dot-off'; }
-    else { label = stage.label; sub = st.live?.feeling || state.feeling || closeWord(state.close); if (state.stage === 'apart') dot = ' rl-dot-cold'; }
-    const w = weatherOf(state.tension);
-    const trend = state.last?.trend || 0;
+    else {
+        label = state.rel.status || 'Отношения';
+        sub = st.live?.feeling || state.him.feeling || state.rel.dynamic || '';
+        if (state.rel.shift === 'apart') dot = ' rl-dot-cold';
+    }
+    const shift = state.rel?.shift;
+    const arrow = ready && (shift === 'closer' || shift === 'apart');
     return `<div class="rl-line" role="button" tabindex="0" data-rl-act="open" title="Открыть окно отношений">
         <span class="rl-dot${dot}"></span>
-        <b class="rl-line-stage">${esc(label)}</b>
-        <span class="rl-sep">·</span>
-        <span class="rl-line-sub">${esc(cap(sub))}</span>
-        ${ready && state.tension > 9 ? `<span class="rl-sep rl-line-w">· ${esc(cap(w.label))}</span>` : ''}
-        ${ready && trend ? `<span class="rl-trend ${trend > 0 ? 'rl-up' : 'rl-down'}" title="${trend > 0 ? 'Теплее' : 'Холоднее'}">${icon(trend > 0 ? 'fa-arrow-trend-up' : 'fa-arrow-trend-down')}</span>` : ''}
+        <b class="rl-line-stage">${esc(cap(label))}</b>
+        ${sub ? `<span class="rl-sep">·</span><span class="rl-line-sub">${esc(cap(sub))}</span>` : ''}
+        ${arrow ? `<span class="rl-trend ${shift === 'closer' ? 'rl-up' : 'rl-down'}" title="${cap(SHIFTS[shift].label)}">${icon(SHIFT_ICON[shift][1])}</span>` : ''}
     </div>`;
 }
 
@@ -55,30 +57,28 @@ function personHtml(p, side) {
 }
 
 function pairHtml(state, st, who) {
-    const stage = STAGE[state.stage] || STAGE.unknown;
     const ready = state.ready && !st.error;
-    let title = stage.label, sub = cap(zoneOf(state.close, state.attr)), bottom;
+    let title = state.rel?.status || 'Пока не определились', sub = state.rel?.dynamic || '', bottom;
     if (st.opening) { title = 'Ещё не начато'; sub = 'Ждём первого ответа персонажа'; }
     else if (st.reading && !state.ready) { title = 'Читаю…'; sub = 'Помощник знакомится с историей'; }
     else if (st.error && !state.ready) { title = 'Нет ответа'; sub = 'Помощник не ответил'; }
     else if (!state.ready) { title = 'Пока пусто'; sub = 'Появится после первого чтения'; }
     if (ready) {
-        const w = weatherOf(state.tension);
-        const trend = state.last?.trend || 0;
-        const tr = trend > 0 ? ['am-up', 'fa-arrow-trend-up', 'Теплее'] : trend < 0 ? ['am-down', 'fa-arrow-trend-down', 'Холоднее'] : ['am-flat', 'fa-arrow-right', 'Без перемен'];
-        bottom = `<span>${esc(cap(w.label))}</span><span class="am-pair-sep">·</span><span class="am-pair-trend ${tr[0]}">${icon(tr[1])}${tr[2]}</span>`;
+        const shift = SHIFTS[state.rel.shift] ? state.rel.shift : 'steady';
+        const [cls, ic] = SHIFT_ICON[shift];
+        bottom = `<span class="am-pair-trend ${cls}">${icon(ic)}${cap(SHIFTS[shift].label)}</span>`;
     } else {
         bottom = `<span>${st.opening ? 'Приветствие не читается' : st.reading ? 'Читаю карточку, персону и историю…' : 'Отношения ещё не прочитаны'}</span>`;
     }
-    return `<section class="am-hero am-pair-hero${state.stage === 'apart' && ready ? ' am-cold' : ''}" aria-label="Пара и текущая стадия отношений">
-        <div class="am-pair-heading"><span class="am-eyebrow">Ваша пара</span><span class="am-pair-note">Текущее состояние</span></div>
+    return `<section class="am-hero am-pair-hero${ready && state.rel.shift === 'apart' ? ' am-cold' : ''}" aria-label="Пара и текущие отношения">
+        <div class="am-pair-heading"><span class="am-eyebrow">Ваша пара</span><span class="am-pair-note">Последнее чтение</span></div>
         <div class="am-pair-lineup">
             ${personHtml(who.char, 'char')}
             <div class="am-pair-link" aria-hidden="true"><span></span>${icon('fa-heart')}<span></span></div>
             <div class="am-pair-center">
-                <div class="am-stage-label">Стадия отношений</div>
-                <div class="am-stage-name">${esc(title)}</div>
-                <div class="am-stage-sub">${esc(sub)}</div>
+                <div class="am-stage-label">Текущие отношения</div>
+                <div class="am-stage-name">${esc(cap(title))}</div>
+                ${sub ? `<div class="am-stage-sub">${esc(cap(sub))}</div>` : ''}
             </div>
             ${personHtml(who.user, 'user')}
         </div>
@@ -94,95 +94,97 @@ const card = (title, hint, html, extra = '') => `<section class="am-card${extra 
     <div class="am-card-head"><div class="am-card-title">${title}</div>${hint ? `<span class="am-hint">${hint}</span>` : ''}</div>
     ${html}
 </section>`;
+const row = (label, text) => (text ? `<div class="am-row"><span>${label}</span><div>${esc(cap(text))}</div></div>` : '');
 
-function nowCard(state, st) {
-    const live = st.live?.feeling ? st.live : null;
-    const feeling = live?.feeling || state.feeling || attrWord(state.attr);
-    const cause = live ? live.cause : state.cause;
-    const w = weatherOf(state.tension);
-    const foot = live ? 'По скрытой строке основной модели — помощник прочитает позже'
-        : state.last?.first ? 'Первое чтение: по карточке, персоне и началу истории'
-            : 'По последним событиям истории';
-    return card('Сейчас', live ? 'Свежий ответ' : 'Последнее чтение', `
-        <div class="am-now-label">Что он чувствует к ней</div>
-        <div class="am-now-feeling">${esc(cap(feeling))}</div>
-        ${cause ? `<div class="am-now-reason">${esc(cap(cause))}</div>` : ''}
-        ${state.between ? `<div class="am-now-label am-now-label-2">Что между ними сейчас</div><div class="am-now-between">${esc(cap(state.between))}</div>` : ''}
-        <div class="am-now-divider"></div>
-        <div class="am-now-row"><span>Близость</span><strong>${esc(cap(closeWord(state.close)))}</strong></div>
-        <div class="am-now-row"><span>Влечение</span><strong>${esc(cap(attrWord(state.attr)))}</strong></div>
-        <div class="am-now-row"><span>Напряжение</span><strong>${esc(cap(w.label))}</strong></div>
-        <div class="am-now-foot">${foot}</div>`, 'am-now-card');
+function nowCard(state) {
+    const { summary, outlook } = state.rel;
+    return card('Что между ними сейчас', state.last?.first ? 'Первое чтение' : 'По последним событиям', `
+        <div class="am-now-between">${summary ? esc(cap(summary)) : '<span class="am-empty">Пока ничего определённого</span>'}</div>
+        ${outlook ? `<div class="am-now-label am-now-label-2">Куда движутся отношения</div><div class="am-outlook">${esc(cap(outlook))}</div>` : ''}`, 'am-wide-card');
 }
 
-function metricsCard(state) {
-    const first = state.last?.first;
-    const moved = key => state.last?.moved?.find(m => m.key === key);
-    const metric = (key, name, range, value, pct, cls = '') => {
-        const m = moved(key);
-        let diff;
-        if (first) diff = '<div class="am-metric-diff am-flat">Первое чтение</div>';
-        else if (m) {
-            const good = key === 'tension' ? m.delta < 0 : m.delta > 0;
-            diff = `<div class="am-metric-diff ${good ? 'am-good' : 'am-bad'}">${signed(m.delta)}${m.why ? ` · ${esc(cap(m.why))}` : ''}</div>`;
-        } else diff = '<div class="am-metric-diff am-flat">0 · Без изменений</div>';
-        const w = Math.max(0, Math.min(100, pct));
-        return `<div class="am-metric">
-            <div class="am-metric-top"><div><div class="am-metric-name">${name}</div><div class="am-metric-desc">${range}</div></div><span class="am-metric-value">${value}</span></div>
-            <div class="am-track" role="meter" aria-label="${name}" aria-valuenow="${Math.round(w)}" aria-valuemin="0" aria-valuemax="100"><div class="am-fill${cls}" style="width:${w}%"></div></div>
-            ${diff}
+function himCard(state, st, name) {
+    const live = st.live?.feeling ? st.live : null;
+    const feeling = live?.feeling || state.him.feeling;
+    const cause = live ? live.cause : state.him.cause;
+    return card(`Что чувствует ${esc(name)}`, live ? 'Свежий ответ' : '', `
+        ${feeling ? `<div class="am-now-feeling">${esc(cap(feeling))}</div>` : ''}
+        ${cause ? `<div class="am-now-reason">${esc(cap(cause))}</div>` : ''}
+        ${feeling && (state.him.feels || state.him.wants || state.him.hides) ? '<div class="am-now-divider"></div>' : ''}
+        ${row('Чувствует', state.him.feels)}
+        ${row('Хочет', state.him.wants)}
+        ${row('Скрывает', state.him.hides)}
+        ${live ? '<div class="am-now-foot">Чувство — по скрытой строке основной модели, остальное — с прошлого чтения</div>' : ''}`, 'am-now-card');
+}
+
+function herCard(state, name) {
+    const shown = state.her.shown;
+    return card(`Что показала ${esc(name)}`, '', `
+        ${shown ? `<div class="am-now-between">${esc(cap(shown))}</div>` : '<div class="am-now-feeling am-unknown">Пока неясно</div>'}
+        <div class="am-now-foot">Только то, что она показала словами, поступками или мыслями в тексте</div>`, 'am-now-card');
+}
+
+function openCard(state, names) {
+    const whose = x => (x.who === 'her' ? names.user : x.who === 'both' ? 'общее' : names.char);
+    const item = x => {
+        const kind = KINDS[x.kind]?.label || x.kind;
+        const end = x.end === 'done' ? KINDS[x.kind]?.done || 'сделано' : x.end === 'broken' ? 'нарушено' : x.end === 'dropped' ? 'не случилось' : '';
+        return `<div class="am-item${x.end ? ' am-item-closed' : ''}${x.end === 'broken' ? ' am-item-broken' : ''}">
+            <div class="am-item-top"><span class="am-kind am-kind-${esc(x.kind)}">${esc(cap(kind))}</span><span class="am-item-who">${esc(whose(x))}</span>${x.private && !x.end ? `<span class="am-item-who">· ${x.who === 'her' ? 'он' : 'она'} не знает</span>` : ''}${end ? `<span class="am-item-end">${esc(end)}</span>` : ''}</div>
+            <div class="am-item-text">${esc(cap(x.text))}</div>
+            ${x.how ? `<div class="am-item-how">${esc(cap(x.how))}</div>` : ''}
         </div>`;
     };
-    return card('Показатели', 'Сдвиги за чтение', `
-        ${metric('close', 'Близость', '−100 … +100', signed(state.close), (state.close + 100) / 2)}
-        ${metric('attr', 'Влечение', '0 … 100', state.attr, state.attr)}
-        ${metric('tension', 'Напряжение', '0 … 100', state.tension, state.tension, ' am-fill-tension')}`);
+    const open = (state.open || []).filter(x => !x.end).sort((a, b) => b.touched - a.touched);
+    const closed = (state.open || []).filter(x => x.end && state.turn - x.endTurn < 6).sort((a, b) => b.endTurn - a.endTurn).slice(0, 4);
+    const html = open.length || closed.length
+        ? `${open.map(item).join('')}${open.length && closed.length ? '<hr class="am-line-sep">' : ''}${closed.map(item).join('')}`
+        : '<div class="am-empty">Ничего не висит: ни планов, ни обид</div>';
+    return card('Незавершённое', open.length ? `Открыто: ${open.length}` : '', html, 'am-open-card');
 }
 
-const LABEL = { close: 'близость', attr: 'влечение', tension: 'напряжение' };
+const SHOW_TRAITS = 5;
+
+function traitsCard(state, names) {
+    const group = (who, name) => {
+        const list = (state.traits || []).filter(x => x.who === who);
+        if (!list.length) return '';
+        const one = x => `<div class="am-trait${x.basis === 'guess' ? ' am-guess' : ''}">
+            <span class="am-trait-kind">${esc(cap(TRAITS[x.kind]?.label || x.kind))}</span>
+            <span class="am-trait-text">${esc(cap(x.text))}</span>
+            <span class="am-trait-basis">${esc(BASIS[x.basis] || '')}</span>
+        </div>`;
+        // свежие сверху; длинный список — под «Ещё»
+        const sorted = list.slice().sort((a, b) => b.touched - a.touched);
+        const more = sorted.slice(SHOW_TRAITS);
+        return `<div class="am-who-head">${esc(name)}</div>${sorted.slice(0, SHOW_TRAITS).map(one).join('')}${more.length ? `<details class="am-more"><summary>Ещё ${more.length}</summary>${more.map(one).join('')}</details>` : ''}`;
+    };
+    const html = group('him', names.char) + group('her', names.user);
+    return card('Личности и слабости', 'Могут меняться', html || '<div class="am-empty">Появятся после чтения карточки и сцен</div>', 'am-traits-card');
+}
 
 function eventsCard(state) {
     const last = state.last || {};
-    const item = (title, body = '', change = '', old = false) => `<div class="am-tl-item">
-        <div class="am-tl-pin${old ? ' am-old' : ''}"></div>
-        <div class="am-tl-main"><div class="am-tl-title">${esc(cap(title))}</div>${body ? `<div class="am-tl-body">${esc(cap(body))}</div>` : ''}${change ? `<div class="am-tl-change">${change}</div>` : ''}</div>
+    const item = (e, old) => `<div class="am-tl-item">
+        <div class="am-tl-pin${old ? ' am-old' : ''}${e.sign < 0 ? ' am-neg' : ''}"></div>
+        <div class="am-tl-main"><div class="am-tl-title">${esc(cap(e.text))}</div></div>
     </div>`;
-    const fresh = [];
-    if (!last.first && last.from && last.to && last.from !== last.to) fresh.push([`Теперь: ${STAGE[last.to].label.toLowerCase()}`, '']);
-    if (!last.first) for (const id of last.milestones || []) fresh.push([MILESTONES[id], 'Новая веха']);
-    for (const e of last.events || []) fresh.push([e.text, e.why]);
-    for (const m of last.mods || []) fresh.push([m.text, '']);
-    if (last.blocked) fresh.push([`Рано для «${STAGE[last.blocked.stage].label}»`, `Не хватает: ${last.blocked.missing.join(', ')}`]);
-    const sum = last.first ? '' : (last.moved || []).map(m => `${LABEL[m.key]} ${signed(m.delta)}`).join(' · ');
-    const freshHtml = fresh.slice(0, 6).map(([t, b], i) => item(t, b, i === 0 ? `Новое${sum ? ` · ${esc(sum)}` : ''}` : 'Новое')).join('');
-    const older = (state.events || []).filter(e => e.turn !== last.turn).slice(-8).reverse().map(e => item(e.text, e.why, '', true)).join('');
+    const fresh = [...(last.changes || []), ...(last.mods || [])].slice(0, 8);
+    const freshHtml = fresh.length ? `<div class="am-tl-change am-tl-now">Последнее чтение</div>${fresh.map(e => item(e, false)).join('')}` : '';
+    const older = (state.events || []).filter(e => e.turn !== last.turn).slice(-10).reverse().map(e => item(e, true)).join('');
+    const facts = (state.facts || []).slice(-6).reverse();
+    const factsHtml = facts.length ? `<div class="am-now-label am-now-label-2">Факты</div><ul class="am-facts">${facts.map(f => `<li>${esc(cap(f.text))}</li>`).join('')}</ul>` : '';
     const html = freshHtml || older
-        ? `${freshHtml}${freshHtml && older ? '<hr class="am-line-sep">' : ''}${older}`
-        : '<div class="am-empty">Пока ничего не случилось</div>';
+        ? `${freshHtml}${freshHtml && older ? '<hr class="am-line-sep">' : ''}${older}${factsHtml}`
+        : last.changes ? `<div class="am-empty">В последнем чтении ничего не поменялось</div>${factsHtml}` : '<div class="am-empty">Пока ничего не случилось</div>';
     return card('События', 'Свежие сверху', html, 'am-events');
 }
 
-function nextCard(state) {
-    const next = nextStage(state);
-    const behind = Object.keys(state.milestones || {}).filter(id => MILESTONES[id] && !['breakup', 'reconcile'].includes(id)).map(id => MILESTONES[id].toLowerCase());
-    const past = behind.length ? `<div class="am-past">Позади: ${esc(behind.join(', '))}</div>` : '';
-    if (!next) return card('Путь', 'Дальше некуда', `<div class="am-check am-done">${icon('fa-check')}<span>Они супруги — все стадии пройдены</span></div>${past}`);
-    const VAL = { close: state.close, attr: state.attr, tension: state.tension };
-    const rows = conditions(state, next.id).map(c => {
-        const text = c.key
-            ? `${cap(c.text)} · ${c.ok ? 'выполнено' : `сейчас ${VAL[c.key]}`}`
-            : `Веха «${c.text}» · ${c.ok ? 'была' : 'не было'}`;
-        return `<div class="am-check${c.ok ? ' am-done' : ''}">${c.ok ? icon('fa-check') : '<span class="am-ring" aria-hidden="true"></span>'}<span>${esc(text)}</span></div>`;
-    }).join('');
-    return card(`До «${esc(next.label)}»`, 'Следующая стадия', `${rows}${past}`);
-}
-
 function modulesHtml(state, open) {
-    // «Вкус» — первым и раскрыт, как в концепте; остальные — в порядке подключения
-    const list = activeModules().sort((a, b) => (b.id === 'taste') - (a.id === 'taste')).map(m => {
+    const list = activeModules().map(m => {
         const p = call(m, 'panel', { state, mod: modState(state, m) }, null);
         if (!p) return '';
-        const isOpen = open?.has(m.id) ?? m.id === 'taste';
+        const isOpen = open?.has(m.id) ?? false;
         return `<details class="am-card am-module" data-mod-panel="${esc(m.id)}"${isOpen ? ' open' : ''}>
             <summary><span>${esc(p.title || m.title)}</span>${icon('fa-chevron-down')}</summary>
             <div class="am-module-content">${p.html}</div>
@@ -203,15 +205,18 @@ function modulesHtml(state, open) {
  */
 export function windowHtml(state, st, who, open = null) {
     const hero = pairHtml(state, st, who);
-    if (st.opening) return `${hero}<div class="am-section-gap">${card('С чего начнётся', '', '<div class="am-card-text">Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и решит, где они сейчас.</div>')}</div>`;
+    const names = { char: who.char.name, user: who.user.name };
+    if (st.opening) return `${hero}<div class="am-section-gap">${card('С чего начнётся', '', '<div class="am-card-text">Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и запишет, что между ними.</div>')}</div>`;
     if (!state.ready) {
         const text = st.error ? `Помощник не ответил: ${esc(st.error)}` : st.reading ? 'Помощник читает карточку, персону и историю. Это займёт немного времени.' : 'Последний ответ ещё не прочитан. Нажми «Прочитать сейчас» внизу.';
         return `${hero}<div class="am-section-gap">${card(st.error ? 'Что-то пошло не так' : 'Первое чтение', '', `<div class="am-card-text${st.error ? ' am-bad-text' : ''}">${text}</div>`)}</div>`;
     }
     return `${hero}
-        ${st.error ? `<div class="am-alert am-section-gap">${icon('fa-triangle-exclamation')}<span>Последнее чтение не удалось: ${esc(st.error)}. Ниже — прежние отношения.</span></div>` : ''}
-        <div class="am-two-cols am-section-gap">${nowCard(state, st)}${metricsCard(state)}</div>
-        <div class="am-two-cols am-section-gap">${eventsCard(state)}${nextCard(state)}</div>
+        ${st.error ? `<div class="am-alert am-section-gap">${icon('fa-triangle-exclamation')}<span>Последнее чтение не удалось: ${esc(st.error)}. Ниже — прежняя память.</span></div>` : ''}
+        <div class="am-section-gap">${nowCard(state)}</div>
+        <div class="am-two-cols am-section-gap">${himCard(state, st, who.char.name)}${herCard(state, who.user.name)}</div>
+        <div class="am-two-cols am-section-gap">${openCard(state, names)}${traitsCard(state, names)}</div>
+        <div class="am-section-gap">${eventsCard(state)}</div>
         ${modulesHtml(state, open)}`;
 }
 
