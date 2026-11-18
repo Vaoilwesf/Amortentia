@@ -1,7 +1,6 @@
 /*
  * Окно Амортенции (волшебная палочка, строка в чате, команды /rl и /amortentia) — дизайн Smoked Glass.
- * Своё окно поверх таверны: дымчатое стекло, шапка (значки «Помощь», вид, «Настройки», закрыть) и вкладка
- * «Отношения»; настройки и помощь открываются значками и появляются второй вкладкой, пока открыты.
+ * Своё окно поверх таверны: дымчатое стекло, шапка (вид окна и закрыть) и вкладки «Отношения», «Настройки», «Помощь».
  * Прокручиваемое содержимое и подвал с подписью и кнопкой чтения.
  * На ПК — окно по центру; на телефоне — на весь экран, с отступами под вырез и нижнюю полосу.
  */
@@ -17,7 +16,6 @@ let stopLive = null;        // отписка живого журнала
 let source = null;          // () → { state, st } | null
 export const setWindowSource = fn => { source = fn; };
 
-// «Настройки» и «Помощь» — не постоянные вкладки: открываются значками в шапке и видны, только пока открыты
 const TABS = [['rel', 'Отношения'], ['settings', 'Настройки'], ['help', 'Помощь']];
 
 // #region Аватары
@@ -75,9 +73,7 @@ function render(resetScroll = false) {
     renderLook(root);
     root.querySelectorAll('.am-tab').forEach(t => {
         t.setAttribute('aria-selected', t.dataset.tab === win.tab);
-        t.hidden = t.dataset.tab !== 'rel' && t.dataset.tab !== win.tab;
     });
-    root.querySelectorAll('[data-am="settings"], [data-am="help"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.am === win.tab));
     const body = root.querySelector('.am-content');
     const v = source?.();
     renderFoot(v);
@@ -156,9 +152,7 @@ export function openWindow(tab = 'rel') {
                 <div class="am-head-top">
                     <div class="am-brand-box"><div class="am-brand">${TITLE}</div><div class="am-brand-sub">Отношения персонажа и пользователя</div></div>
                     <div class="am-head-space"></div>
-                    <button type="button" class="am-subtle am-toggle-btn" data-am="help" title="Помощь: журнал для разработчика" aria-label="Помощь" aria-pressed="false">${icon('fa-circle-question')}</button>
                     <button type="button" class="am-subtle am-look-btn" data-am="look" aria-pressed="false">${icon('fa-circle-half-stroke')}</button>
-                    <button type="button" class="am-subtle am-toggle-btn" data-am="settings" title="Настройки" aria-label="Настройки" aria-pressed="false">${icon('fa-gear')}</button>
                     <button type="button" class="am-subtle" data-am="close" title="Закрыть окно" aria-label="Закрыть окно">${icon('fa-xmark')}</button>
                 </div>
                 <nav class="am-tabbar" role="tablist" aria-label="Разделы расширения">
@@ -185,11 +179,6 @@ export function openWindow(tab = 'rel') {
         if (t) { win.tab = t.dataset.tab; render(true); return; }
         if (!a) return;
         if (a.dataset.am === 'close') close();
-        else if (a.dataset.am === 'settings' || a.dataset.am === 'help') {
-            // значок открывает свой раздел, повторное нажатие — обратно к отношениям
-            win.tab = win.tab === a.dataset.am ? 'rel' : a.dataset.am;
-            render(true);
-        }
         else if (a.dataset.am === 'look') setSetting('look', settings().look === 'theme' ? 'glass' : 'theme');   // окно и строка перерисуются по onSettings
         else if (a.dataset.am === 'report') downloadReport().catch(err => console.error('[Amortentia] журнал не собрался', err));
         else if (a.dataset.am === 'clear') { clearJournal(); win.status = 'Журнал очищен'; win.built = null; render(); }

@@ -226,7 +226,7 @@ export const emptyHtml = group => card('Отношения', '', `<div class="am
 /** Подпись и кнопка внизу окна */
 export function footOf(v, tab) {
     const out = { hint: '', label: 'Прочитать сейчас', hidden: false, disabled: false, busy: false };
-    if (!v) { out.hidden = true; out.hint = tab === 'settings' ? 'Изменения сохраняются сразу' : tab === 'help' ? 'Журнал для разработчика' : 'Расширение выключено или чат не открыт'; return out; }
+    if (!v) { out.hidden = true; out.hint = tab === 'settings' ? 'Изменения сохраняются сразу' : tab === 'help' ? 'Журнал отладки' : 'Расширение выключено или чат не открыт'; return out; }
     const { state, st } = v;
     if (st.opening) { out.hidden = true; out.hint = 'Чтение начнётся с первого ответа персонажа'; }
     else if (st.reading) { out.disabled = true; out.busy = true; out.label = 'Читаю…'; out.hint = 'Помощник читает историю'; }
@@ -235,35 +235,35 @@ export function footOf(v, tab) {
     else if (st.unread || !state.ready) out.hint = 'Последний ответ ещё не прочитан';
     else { out.label = 'Перечитать'; out.hint = 'Последний ответ прочитан'; }
     if (tab === 'settings' && !st.reading) out.hint = 'Изменения сохраняются сразу';
-    if (tab === 'help' && !st.reading) out.hint = 'Журнал для разработчика';
+    if (tab === 'help' && !st.reading) out.hint = 'Журнал отладки';
     return out;
 }
 
 /**
- * Вкладка «Помощь» (значок с вопросом в шапке): только журнал для разработчика.
+ * Вкладка «Помощь» (значок с вопросом в шапке): журнал отладки и ход работы.
  * @param {{ notes: number, reads: number }} size сколько записей сейчас в журнале
  * @param {boolean} detail стоит ли галочка «Подробно»
  */
 export function helpHtml(size, detail, status = '') {
     const empty = !size.notes && !size.reads;
     return `<div class="am-help">
-        <section class="am-card"><div class="am-help-title">Если что-то пошло не так</div>
-            <div class="am-help-text">Кнопка скачает журнал для разработчика: настройки, модели, другие включённые расширения, как прошли чтения, ошибки. Ключей, ссылок и названий профилей в нём нет, имена заменены на {{char}} и {{user}}.</div>
+        <section class="am-card"><div class="am-help-title">Журнал отладки</div>
+            <div class="am-help-text">Файл для разработчика: версии, настройки, модели, другие включённые расширения, ход чтений и ошибки. Ключи, ссылки и названия профилей из него удаляются, имена заменяются на {{char}} и {{user}}.</div>
             <label class="am-opt">
                 <input type="checkbox" data-am-detail${detail ? ' checked' : ''}>
                 <span class="am-box" aria-hidden="true">${icon('fa-check')}</span>
-                <span class="am-opt-text"><span class="am-opt-name">Подробно</span><span class="am-opt-desc">Добавить историю чата, запросы к помощнику и его ответы целиком. В файле будет текст ролевой — отправляйте его только тому, кому доверяете.</span></span>
+                <span class="am-opt-text"><span class="am-opt-name">Подробно</span><span class="am-opt-desc">Добавляет историю чата, запросы к помощнику и его ответы целиком. В файле будет текст ролевой.</span></span>
             </label>
             <div class="am-help-actions">
-                <button type="button" class="am-secondary" data-am="report">${icon('fa-triangle-exclamation')}У меня проблема!</button>
+                <button type="button" class="am-secondary" data-am="report">${icon('fa-file-arrow-down')}Скачать журнал</button>
                 <button type="button" class="am-secondary am-quiet" data-am="clear"${empty ? ' disabled' : ''}>${icon('fa-broom')}Очистить журнал</button>
             </div>
             <div class="am-help-meta" role="status">${status || (empty ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`)}</div>
-            <div class="am-help-note">Чтобы в файл попало только нужное: очистите журнал, повторите то, что сломалось, и сразу скачайте.</div>
+            <div class="am-help-note">Чтобы в файле было только нужное, очистите журнал, повторите действие с ошибкой и скачайте файл.</div>
         </section>
         <section class="am-card am-live">
-            <div class="am-card-head"><div class="am-card-title">Что происходит сейчас</div><span class="am-hint am-live-count"></span></div>
-            <div class="am-help-text">Живой журнал с открытия страницы: чтения помощника, что изменилось в памяти пары (это уйдёт основной модели в следующей заметке), предупреждения и ошибки. Свежее сверху.</div>
+            <div class="am-card-head"><div class="am-card-title">Ход работы</div><span class="am-hint am-live-count"></span></div>
+            <div class="am-help-text">Записи с момента открытия страницы: чтения помощника, изменения памяти пары (они попадут в следующую заметку для основной модели), предупреждения и ошибки. Новые записи сверху.</div>
             <div class="am-live-list" role="log" aria-live="polite"></div>
         </section>
     </div>`;
@@ -273,7 +273,7 @@ const LIVE_ICON = { info: 'fa-circle-info', warn: 'fa-triangle-exclamation', err
 
 /** Живой журнал: свежее сверху, ошибки и изменения видно сразу */
 export function liveHtml(notes) {
-    if (!notes.length) return { list: '<div class="am-empty">Пока пусто: с открытия страницы расширение ничего не делало.</div>', count: '' };
+    if (!notes.length) return { list: '<div class="am-empty">Записей пока нет.</div>', count: '' };
     const errors = notes.filter(n => n.kind === 'error').length;
     const warns = notes.filter(n => n.kind === 'warn').length;
     const list = notes.slice(-120).reverse().map(n => `<div class="am-live-row am-live-${n.kind}">
