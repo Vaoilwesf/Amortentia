@@ -1,0 +1,177 @@
+/*
+ * Окно Амортенции (волшебная палочка, строка в чате, команды /rl и /amortentia) — дизайн Smoked Glass.
+ * Своё окно поверх таверны: дымчатое стекло, шапка с вкладками «Отношения», «Настройки», «Помощь»,
+ * прокручиваемое содержимое и подвал с подписью и кнопкой чтения.
+ * На ПК — окно по центру; на телефоне — на весь экран, с отступами под вырез и нижнюю полосу.
+ */
+import { ID, TITLE, ctx, icon, shortName } from '../core/const.js';
+import { downloadReport } from '../core/report.js';
+import { bindWinSettings, syncWinSettings, winSettingsHtml } from './settings.js';
+import { setSetting, settings } from '../core/settings.js';
+import { emptyHtml, footOf, helpHtml, windowHtml } from './view.js';
+
+let win = null;             // { root, tab, built, open:Set|null, done, back }
+let source = null;          // () → { state, st } | null
+export const setWindowSource = fn => { source = fn; };
+
+const TABS = [['rel', 'Отношения'], ['settings', 'Настройки'], ['help', 'Помощь']];
+
+// #region Аватары
+
+let personas = null;        // модуль персон таверны: из него берём текущий аватар персоны
+import('../../../../personas.js').then(m => { personas = m; }).catch(() => { personas = false; });
+
+function who() {
+    const c = ctx();
+    const ch = c.characters?.[c.characterId];
+    const thumb = (type, file) => (file && file !== 'none' ? (c.getThumbnailUrl?.(type, file) || '') : '');
+    let user = thumb('persona', personas?.user_avatar);
+    if (!user) {
+        const imgs = document.querySelectorAll('#chat .mes[is_user="true"] .avatar img');
+        user = imgs[imgs.length - 1]?.getAttribute('src') || '';
+    }
+    return {
+        char: { name: shortName(c.name2) || 'Персонаж', avatar: thumb('avatar', ch?.avatar) },
+        user: { name: shortName(c.name1) || 'Ты', avatar: user },
+    };
+}
+
+// #endregion
+
+// #region Отрисовка
+
+function renderFoot(v) {
+    const f = footOf(v, win.tab);
+    const foot = win.root.querySelector('.am-foot');
+    foot.querySelector('.am-foot-hint').textContent = f.hint;
+    const btn = foot.querySelector('.am-primary');
+    btn.hidden = f.hidden;
+    btn.disabled = f.disabled;
+    btn.innerHTML = `${f.busy ? icon('fa-spinner', 'fa-spin') : ''}<span>${f.label}</span>`;
+}
+
+const LOOK = {
+    glass: 'Вид: Smoked Glass. Нажми — цвета и шрифт темы таверны',
+    theme: 'Вид: цвета и шрифт темы таверны. Нажми — Smoked Glass',
+};
+
+/** Вид окна: Smoked Glass или тема таверны (акцент пепельно-розовый в обоих) */
+function renderLook(root) {
+    const look = settings().look;
+    root.classList.toggle('am-theme', look === 'theme');
+    const btn = root.querySelector('[data-am="look"]');
+    btn.setAttribute('aria-pressed', look === 'theme');
+    btn.title = LOOK[look];
+    btn.setAttribute('aria-label', LOOK[look]);
+}
+
+function render(resetScroll = false) {
+    if (!win?.root?.isConnected) { win = null; return; }
+    const { root } = win;
+    renderLook(root);
+    root.querySelectorAll('.am-tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === win.tab));
+    const body = root.querySelector('.am-content');
+    const v = source?.();
+    renderFoot(v);
+    if (win.tab === 'settings') {
+        if (win.built !== 'settings') { body.innerHTML = winSettingsHtml(); bindWinSettings(body.querySelector('.am-settings')); win.built = 'settings'; }
+        else syncWinSettings(body);
+    } else if (win.tab === 'help') {
+        if (win.built !== 'help') { body.innerHTML = helpHtml(); win.built = 'help'; }
+    } else {
+        // раскрытые панели модулей переживают перерисовку
+        const shown = body.querySelectorAll('[data-mod-panel]');
+        if (shown.length) win.open = new Set([...shown].filter(d => d.open).map(d => d.dataset.modPanel));
+        body.innerHTML = v ? windowHtml(v.state, v.st, who(), win.open) : emptyHtml(!!ctx().groupId);
+        win.built = 'rel';
+    }
+    if (resetScroll) body.scrollTop = 0;
+}
+
+export function refreshWindow() { if (win) render(); }
+
+// #endregion
+
+// #region Открыть и закрыть
+
+const FOCUSABLE = 'button:not([disabled]):not([hidden]), select, summary, [href], [tabindex]:not([tabindex="-1"])';
+
+function close() {
+    if (!win) return;
+    const { root, done, back } = win;
+    win = null;
+    root.remove();
+    document.documentElement.classList.remove('am-open');
+    try { back?.focus?.({ preventScroll: true }); } catch (e) { /* фокус вернуть некуда */ }
+    done();
+}
+
+function onKey(e) {
+    // клавиши из окна не уходят в таверну: стрелки там листают свайпы, Escape закрывает её панели
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key !== 'Tab') return;
+    const list = [...win.root.querySelectorAll(FOCUSABLE)].filter(el => el.offsetParent !== null);
+    if (!list.length) return;
+    const first = list[0], last = list[list.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
+export function openWindow(tab = 'rel') {
+    if (win) { win.tab = tab; render(true); return win.closed; }
+    const root = document.createElement('div');
+    root.className = 'am-overlay rl-root';
+    root.id = `${ID}-window`;
+    root.innerHTML = `
+        <section class="am-modal" role="dialog" aria-modal="true" aria-label="${TITLE} — окно отношений">
+            <header class="am-head">
+                <div class="am-head-top">
+                    <div class="am-brand-box"><div class="am-brand">${TITLE}</div><div class="am-brand-sub">Отношения персонажа и пользователя</div></div>
+                    <div class="am-head-space"></div>
+                    <button type="button" class="am-subtle am-look-btn" data-am="look" aria-pressed="false">${icon('fa-circle-half-stroke')}</button>
+                    <button type="button" class="am-subtle" data-am="settings" title="Настройки" aria-label="Настройки">${icon('fa-gear')}</button>
+                    <button type="button" class="am-subtle" data-am="close" title="Закрыть окно" aria-label="Закрыть окно">${icon('fa-xmark')}</button>
+                </div>
+                <nav class="am-tabbar" role="tablist" aria-label="Разделы расширения">
+                    ${TABS.map(([id, label]) => `<button type="button" class="am-tab" role="tab" data-tab="${id}">${label}</button>`).join('')}
+                </nav>
+            </header>
+            <div class="am-content" role="tabpanel"></div>
+            <footer class="am-foot">
+                <div class="am-foot-hint"></div>
+                <button type="button" class="am-primary" data-rl-act="reread"></button>
+            </footer>
+        </section>`;
+    let done;
+    const closed = new Promise(r => { done = r; });
+    win = { root, tab, built: null, open: null, done, closed, back: document.activeElement };
+
+    root.addEventListener('keydown', onKey);
+    root.addEventListener('click', e => {
+        const t = e.target.closest('.am-tab');
+        const a = e.target.closest('[data-am]');
+        if (t) { win.tab = t.dataset.tab; render(true); return; }
+        if (!a) return;
+        if (a.dataset.am === 'close') close();
+        else if (a.dataset.am === 'settings') { win.tab = 'settings'; render(true); }
+        else if (a.dataset.am === 'look') setSetting('look', settings().look === 'theme' ? 'glass' : 'theme');   // окно и строка перерисуются по onSettings
+        else if (a.dataset.am === 'report') downloadReport().catch(err => console.error('[Amortentia] журнал не собрался', err));
+    });
+    // аватар не загрузился — вместо картинки значок
+    root.addEventListener('error', e => {
+        const img = e.target;
+        if (img?.tagName !== 'IMG' || !img.closest('.am-avatar')) return;
+        img.hidden = true;
+        const empty = img.parentElement.querySelector('.am-avatar-empty');
+        if (empty) empty.hidden = false;
+    }, true);
+
+    document.body.append(root);
+    document.documentElement.classList.add('am-open');
+    render(true);
+    root.querySelector('.am-tab[aria-selected="true"]')?.focus({ preventScroll: true });
+    return closed;
+}
+
+// #endregion

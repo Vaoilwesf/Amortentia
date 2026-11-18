@@ -1,0 +1,154 @@
+/*
+ * Где лежит состояние отношений (по образцу Hearthtide).
+ * Начало — в метаданных чата. После каждого прочитанного ответа бота запись кладётся на само сообщение
+ * и привязывается к отпечатку его текста: msg.extra[ID][отпечаток] = { state, swipe, len, at }.
+ * У каждого свайпа свой текст — значит, своя запись: перелистнули, перегенерировали, удалили — отношения
+ * берутся с того ответа, который сейчас на экране. Текст поправило другое расширение (картинка, перевод) —
+ * запись находится по тому же свайпу.
+ */
+import { ID, ctx } from './const.js';
+import { createState, clone } from './engine.js';
+import { allModules, modState } from './modules.js';
+
+// #region Отпечаток текста
+
+function hashText(t) {
+    let h = 0;
+    const s = String(t || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return h;
+}
+/** Сам текст ответа: без комментариев (скрытых строк), картинок, разметки и лишних пробелов */
+const coreText = t => String(t || '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+export const printOf = t => String(hashText(coreText(t)));
+
+// #endregion
+
+// #region Записи на сообщениях
+
+/** Запись к ответу, который сейчас на экране: по отпечатку, иначе — последняя того же свайпа */
+export function recordOf(msg) {
+    const map = msg?.extra?.[ID];
+    if (!map || typeof map !== 'object') return null;
+    const exact = map[printOf(msg.mes)];
+    if (exact?.state) return exact;
+    const sw = msg.swipe_id ?? 0;
+    const same = Object.values(map).filter(r => r?.state && r.swipe === sw).sort((a, b) => (a.at || 0) - (b.at || 0));
+    return same.length ? same[same.length - 1] : null;
+}
+
+/** Уже прочитан именно этот текст (или почти он — чужая правка, а не «продолжить») */
+export function isRead(msg) {
+    const rec = recordOf(msg);
+    if (!rec) return false;
+    if (msg.extra[ID][printOf(msg.mes)]) return true;
+    return rec.len == null || coreText(msg.mes).length - rec.len < 300;
+}
+
+/** Записать результат чтения. print — отпечаток того текста, который читали */
+export function putRecord(msg, print, state, extra = {}) {
+    msg.extra ??= {};
+    const map = (msg.extra[ID] && typeof msg.extra[ID] === 'object') ? msg.extra[ID] : (msg.extra[ID] = {});
+    // старые записи этого же свайпа больше не нужны: держим по одной на свайп
+    const sw = msg.swipe_id ?? 0;
+    for (const [k, r] of Object.entries(map)) if (r?.swipe === sw && k !== print) delete map[k];
+    map[print] = { state, swipe: sw, len: coreText(msg.mes).length, at: Date.now(), ...extra };
+}
+
+// #endregion
+
+/**
+ * Вставки других расширений и /sys (Mnema с конспектом арки, рассказчик) — не ответы персонажа.
+ * Скрытые сообщения (/hide, их прячут расширения памяти) — по-прежнему ответы: на них лежат наши записи.
+ */
+export const isNarration = m => m?.extra?.type === 'narrator';
+
+// #region Состояние в точке чата
+
+function start() {
+    const meta = ctx().chatMetadata;
+    if (!meta) return createState();
+    meta[ID] ??= { start: createState() };
+    meta[ID].start ??= createState();
+    return meta[ID].start;
+}
+
+/** Модули получают свои ветки в состоянии */
+export function withMods(state) {
+    for (const m of allModules()) modState(state, m);
+    return state;
+}
+
+/** Отношения перед сообщением index: запись ближайшего прочитанного ответа раньше него, иначе начало чата */
+export function stateBefore(index) {
+    const chat = ctx().chat || [];
+    for (let i = Math.min(index, chat.length) - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_user) continue;               // скрытые тоже: расширения памяти прячут старые ответы, а запись на них остаётся
+        const rec = recordOf(m);
+        if (rec) return withMods(clone(rec.state));
+    }
+    return withMods(clone(start()));
+}
+
+/** Отношения после ответа index (если он прочитан) */
+export function stateAfter(index) {
+    const rec = recordOf(ctx().chat?.[index]);
+    return rec ? withMods(clone(rec.state)) : stateBefore(index);
+}
+
+export const stateNow = () => stateBefore((ctx().chat || []).length);
+
+// #endregion
+
+// #region Поиск по чату
+
+/** Приветствие (до первого сообщения игрока): его не читаем и строку у него не рисуем — как в Hearthtide */
+export function isOpening(index) {
+    const chat = ctx().chat || [];
+    for (let i = 0; i < Math.min(index, chat.length); i++) if (chat[i]?.is_user) return false;
+    return true;
+}
+
+/** Ближайший прочитанный ответ раньше index (−1 — таких нет) */
+export function lastReadBefore(index) {
+    const chat = ctx().chat || [];
+    for (let i = Math.min(index, chat.length) - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (m && !m.is_user && recordOf(m)) return i;
+    }
+    return -1;
+}
+
+/** Сколько ответов бота (не приветствий) с прошлого чтения по index включительно */
+export function repliesSince(index) {
+    const chat = ctx().chat || [];
+    let n = 0;
+    for (let i = lastReadBefore(index) + 1; i <= index && i < chat.length; i++) {
+        const m = chat[i];
+        if (m && !m.is_user && !m.is_system && !isNarration(m) && !isOpening(i)) n++;
+    }
+    return n;
+}
+
+export function lastBotIndex() {
+    const chat = ctx().chat || [];
+    for (let i = chat.length - 1; i >= 0; i--) if (chat[i] && !chat[i].is_user && !chat[i].is_system && !isNarration(chat[i])) return i;
+    return -1;
+}
+
+export function lastUserBefore(index) {
+    const chat = ctx().chat || [];
+    for (let i = index - 1; i >= 0; i--) if (chat[i]?.is_user) return i;
+    return -1;
+}
+
+export function saveChat() {
+    try { ctx().saveChat?.(); } catch (e) { /* чат уже сменился */ }
+}
+
+// #endregion
