@@ -261,7 +261,26 @@ export function helpHtml(size, detail, status = '') {
             <div class="am-help-meta" role="status">${status || (empty ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`)}</div>
             <div class="am-help-note">Чтобы в файл попало только нужное: очистите журнал, повторите то, что сломалось, и сразу скачайте.</div>
         </section>
+        <section class="am-card am-live">
+            <div class="am-card-head"><div class="am-card-title">Что происходит сейчас</div><span class="am-hint am-live-count"></span></div>
+            <div class="am-help-text">Живой журнал с открытия страницы: чтения помощника, что изменилось в памяти пары (это уйдёт основной модели в следующей заметке), предупреждения и ошибки. Свежее сверху.</div>
+            <div class="am-live-list" role="log" aria-live="polite"></div>
+        </section>
     </div>`;
+}
+
+const LIVE_ICON = { info: 'fa-circle-info', warn: 'fa-triangle-exclamation', error: 'fa-circle-xmark', event: 'fa-heart-pulse' };
+
+/** Живой журнал: свежее сверху, ошибки и изменения видно сразу */
+export function liveHtml(notes) {
+    if (!notes.length) return { list: '<div class="am-empty">Пока пусто: с открытия страницы расширение ничего не делало.</div>', count: '' };
+    const errors = notes.filter(n => n.kind === 'error').length;
+    const warns = notes.filter(n => n.kind === 'warn').length;
+    const list = notes.slice(-120).reverse().map(n => `<div class="am-live-row am-live-${n.kind}">
+        ${icon(LIVE_ICON[n.kind] || 'fa-circle')}<time>${esc(n.time)}</time>${n.source ? `<b>${esc(n.source)}</b>` : ''}<span>${esc(n.text)}</span>
+    </div>`).join('');
+    const count = [`записей ${notes.length}`, errors ? `ошибок ${errors}` : '', warns ? `предупреждений ${warns}` : ''].filter(Boolean).join(' · ');
+    return { list, count };
 }
 
 // #endregion

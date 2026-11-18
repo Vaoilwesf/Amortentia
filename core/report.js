@@ -167,7 +167,11 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
     add('[Записи расширения]');
     const notes = logNotes();
     if (!notes.length) add('пусто');
-    for (const n of notes) add(`${n.time} ${n.kind === 'error' ? 'ОШИБКА ' : n.kind === 'warn' ? 'внимание ' : ''}${n.text}`);
+    for (const n of notes) {
+        // что изменилось в памяти — это текст ролевой: в обычном журнале только сам факт изменения
+        if (n.kind === 'event') add(`${n.time} изменение · ${detail ? n.text : 'текст — только в подробном журнале'}`);
+        else add(`${n.time} ${n.kind === 'error' ? 'ОШИБКА ' : n.kind === 'warn' ? 'внимание ' : ''}${n.text}`);
+    }
 
     if (detail) {
         add('', '════════ ПОДРОБНО ════════', '');

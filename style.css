@@ -25,7 +25,7 @@
 .rl-root *, .rl-root *::before, .rl-root *::after { box-sizing: border-box; }
 
 /* палитра Smoked Glass — общая для строки в чате и окна */
-.rl-ib, .am-overlay {
+.rl-ib, .am-overlay, .am-toasts {
     --am-panel: rgba(36, 37, 43, 0.87);
     --am-card: rgba(255, 255, 255, 0.045);
     --am-card-hover: rgba(255, 255, 255, 0.075);
@@ -372,7 +372,7 @@
 /* ═══ Вид «тема таверны» (кнопка с полукругом в шапке окна) ═══
    Цвета, шрифт, размытие и тени — из темы таверны, акцент остаётся пепельно-розовым.
    Раскладка, размеры и адаптив — те же, что у Smoked Glass; здесь только цвета. */
-.am-overlay.am-theme, .rl-ib.am-theme {
+.am-overlay.am-theme, .rl-ib.am-theme, .am-toasts.am-theme {
     --tf: var(--SmartThemeBodyColor, #dcdcd2);
     --t-text: color-mix(in srgb, var(--tf) 88%, transparent);
     --t-muted: color-mix(in srgb, var(--tf) 66%, transparent);
@@ -488,6 +488,120 @@
 /* кнопка вида в шапке: в режиме темы подсвечена акцентом */
 .am-look-btn[aria-pressed="true"] { color: var(--am-primary); }
 .am-theme .am-look-btn[aria-pressed="true"] { color: var(--t-acc-text); }
+
+/* ═══ Уведомления: зеркальное дымчатое стекло ═══ */
+.am-toasts {
+    position: fixed; z-index: 100600;   /* над окном Амортенции */
+    top: calc(var(--topBarBlockSize, 0px) + env(safe-area-inset-top, 0px) + 12px); right: 14px;
+    width: min(370px, calc(100vw - 28px));
+    display: flex; flex-direction: column; gap: 9px;
+    pointer-events: none; font: 13px/1.4 var(--am-font); text-align: left;
+    --am-tone: var(--am-primary);
+}
+.am-toast {
+    position: relative; overflow: hidden; pointer-events: auto; cursor: pointer; user-select: none; touch-action: pan-y;
+    display: flex; align-items: flex-start; gap: 11px; padding: 12px 8px 13px 12px;
+    border-radius: 15px; color: var(--am-text);
+    background: linear-gradient(160deg, rgba(58, 56, 66, 0.95), rgba(30, 30, 36, 0.96));
+    -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid color-mix(in srgb, var(--am-tone) 34%, rgba(241, 231, 239, 0.12));
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    animation: am-toast-in 0.32s cubic-bezier(0.2, 0.85, 0.3, 1.12) both;
+    transition: transform 0.24s ease, opacity 0.24s ease;
+}
+/* зеркальный блик: светлая верхняя кромка и мягкая диагональ */
+.am-toast::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+    background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.02) 42%, transparent 60%),
+        linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.06) 45%, transparent 58%),
+        radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--am-tone) 16%, transparent), transparent 60%);
+}
+.am-toast > * { position: relative; }
+.am-toast.am-toast-drag { transition: none; }
+.am-toast.am-toast-out { opacity: 0; transform: translateY(-8px) scale(0.97); }
+.am-tone-up { --am-tone: var(--am-positive); }
+.am-tone-down { --am-tone: var(--am-negative); }
+.am-tone-calm { --am-tone: var(--am-muted); }
+.am-tone-warn { --am-tone: #e2b47d; }
+.am-toast-ic {
+    flex: none; display: grid; place-items: center; width: 34px; height: 34px; margin-top: 1px; border-radius: 50%;
+    color: var(--am-tone); font-size: 14px;
+    background: color-mix(in srgb, var(--am-tone) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--am-tone) 40%, transparent), 0 0 14px color-mix(in srgb, var(--am-tone) 22%, transparent);
+}
+.am-toast-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.am-toast-title { font-size: 11px; font-weight: 650; letter-spacing: 0.02em; color: var(--am-tone); }
+.am-toast-line { font-size: 12.5px; color: #e6dfe6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.am-toast-line + .am-toast-line { padding-top: 3px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.am-toasts :where(button) { font: inherit; margin: 0; }
+.am-toast-act {
+    flex: none; align-self: center; padding: 5px 11px; border-radius: 999px; cursor: pointer; font-size: 12px !important;
+    color: var(--am-text); background: color-mix(in srgb, var(--am-tone) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--am-tone) 45%, transparent);
+}
+.am-toast-x {
+    flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
+    background: transparent; color: var(--am-muted); font-size: 12px !important; cursor: pointer;
+}
+.am-toast-x:hover { background: rgba(255, 255, 255, 0.08); color: var(--am-text); }
+/* сколько осталось: полоска внизу, стоит, пока на карточку смотрят */
+.am-toast-bar {
+    position: absolute !important; left: 0; bottom: 0; width: 100%; height: 2px; transform-origin: left;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--am-tone) 60%, transparent), var(--am-tone));
+    animation: am-toast-time linear forwards;
+}
+.am-toast-held .am-toast-bar { animation-play-state: paused; }
+@keyframes am-toast-in { from { opacity: 0; transform: translateY(-12px) scale(0.96); } }
+@keyframes am-toast-time { to { transform: scaleX(0); } }
+/* вид «тема таверны» */
+.am-toasts.am-theme .am-toast {
+    color: var(--tf);
+    background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #1a1a1a) 96%, var(--tf) 2%);
+    -webkit-backdrop-filter: blur(calc(var(--SmartThemeBlurStrength, 10px) + 10px)) saturate(140%); backdrop-filter: blur(calc(var(--SmartThemeBlurStrength, 10px) + 10px)) saturate(140%);
+    border-color: color-mix(in srgb, var(--am-tone) 32%, var(--t-line));
+    box-shadow: 0 14px 34px var(--SmartThemeShadowColor, rgba(0, 0, 0, 0.3)), inset 0 1px 0 color-mix(in srgb, var(--tf) 12%, transparent);
+}
+.am-toasts.am-theme .am-toast::before {
+    background:
+        linear-gradient(180deg, color-mix(in srgb, var(--tf) 9%, transparent), transparent 55%),
+        radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--am-tone) 14%, transparent), transparent 60%);
+}
+.am-toasts.am-theme .am-toast-line { color: var(--t-text); }
+.am-toasts.am-theme .am-toast-line + .am-toast-line { border-top-color: var(--t-line-2); }
+.am-toasts.am-theme .am-toast-x:hover { background: var(--t-soft-2); }
+@media (max-width: 720px) {
+    .am-toasts { left: 10px; right: 10px; width: auto; top: calc(var(--topBarBlockSize, 0px) + env(safe-area-inset-top, 0px) + 8px); }
+    .am-toast { padding: 11px 6px 12px 11px; }
+}
+
+/* ═══ Живой журнал во вкладке «Помощь» ═══ */
+.am-live { margin-top: 12px; }
+.am-live-list { margin-top: 10px; max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; }
+.am-live-row {
+    display: grid; grid-template-columns: 16px auto auto minmax(0, 1fr); align-items: baseline; column-gap: 8px;
+    padding: 6px 9px; border-radius: 9px; font-size: 12px; line-height: 1.45;
+    background: rgba(255, 255, 255, 0.025); border: 1px solid transparent;
+}
+.am-live-row > i { font-size: 11px; color: var(--am-muted); text-align: center; }
+.am-live-row > time { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--am-primary); }
+.am-live-row > b { font-weight: 600; font-size: 11px; color: #d6cbd5; }
+.am-live-row > span { color: #c9c1cb; overflow-wrap: anywhere; }
+.am-live-row:not(:has(b)) > span { grid-column: 3 / 5; }
+.am-live-event > i { color: var(--am-primary); }
+.am-live-warn { background: rgba(226, 180, 125, 0.07); border-color: rgba(226, 180, 125, 0.22); }
+.am-live-warn > i { color: #e2b47d; }
+.am-live-error { background: rgba(214, 170, 166, 0.1); border-color: rgba(214, 170, 166, 0.32); }
+.am-live-error > i, .am-live-error > span { color: var(--am-negative); }
+.am-theme .am-live-row { background: var(--t-soft); }
+.am-theme .am-live-row > b { color: var(--tf); }
+.am-theme .am-live-row > span { color: var(--t-text); }
+.am-theme .am-live-row > time { color: var(--t-acc-text); }
+.am-theme .am-live-error > span { color: var(--am-negative); }
+@media (max-width: 560px) {
+    .am-live-row { grid-template-columns: 16px auto minmax(0, 1fr); row-gap: 2px; }
+    .am-live-row > span, .am-live-row:not(:has(b)) > span { grid-column: 1 / -1; }
+}
 
 /* ═══ Меню расширений (в стиле таверны) ═══ */
 .rl-form { display: flex; flex-direction: column; gap: 10px; color: var(--rl-fg); }

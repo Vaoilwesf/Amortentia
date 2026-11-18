@@ -55,6 +55,11 @@ export const onReading = fn => watchers.add(fn);
 const ping = () => { for (const fn of watchers) { try { fn(); } catch (e) { console.error(e); } } };
 
 export const readingNow = () => job?.index ?? null;
+
+/** Чтение закончилось: { index, state } — записано, { index, error } — не вышло (для уведомлений) */
+const doneWatchers = new Set();
+export const onReadDone = fn => doneWatchers.add(fn);
+const done = info => { for (const fn of doneWatchers) { try { fn(info); } catch (e) { console.error(e); } } };
 export const failureOf = index => failed.get(index) || null;
 
 export function stopReading() {
@@ -85,10 +90,11 @@ export function readReply(index, { again = false } = {}) {
     ping();
     run(index, mine.ctl.signal, mine)
         .catch(e => {
-            if (mine.ctl.signal.aborted) { if (mine.entry && !mine.entry.error) mine.entry.error = 'отменено: чат перезагрузился или сменился'; return; }
+            if (mine.ctl.signal.aborted) { if (mine.entry && !mine.entry.error) mine.entry.error = 'отменено: чат перезагрузился или сменился'; log.warn(`ответ #${index}: чтение отменено — чат перезагрузился, сменился или пошёл новый ответ`); return; }
             const why = reasonOf(e);
             failed.set(index, why);
             log.error(`ответ #${index}: ${why}`);
+            done({ index, error: why });
             if (mine.entry) { mine.entry.ok = false; mine.entry.error = why; }
             if (mine.exchange) mine.exchange.error = why;
         })
@@ -153,7 +159,7 @@ async function run(index, signal, mine = {}) {
     exchange.text = text;
     entry.ms = Date.now() - t0;
     entry.len = text.length;
-    if (signal.aborted) { entry.error = 'отменено'; return; }
+    if (signal.aborted) { entry.error = 'отменено'; log.warn(`ответ #${index}: чтение отменено — чат перезагрузился, сменился или пошёл новый ответ`); return; }
 
     entry.shape = shapeOf(sections);
     if (!hasMemory(sections)) throw new Error('в ответе помощника нет секций памяти ([NOW], [HIM], [OPEN]…)');
@@ -175,6 +181,7 @@ async function run(index, signal, mine = {}) {
     putRecord(msg, print, after);
     entry.ok = true;
     saveChat();
+    done({ index, state: after });
     const open = after.open.filter(x => !x.end).length;
     log.info(`ответ #${index}: изменений ${after.last.changes.length}, направление ${after.rel.shift}; открыто ${open}, черт ${after.traits.length}, фактов ${after.facts.length}${after.last.skipped.length ? `; отброшено: ${after.last.skipped.join(', ')}` : ''}`);
 }

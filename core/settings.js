@@ -14,6 +14,7 @@ const DEFAULTS = {
     modules: {},            // id модуля → вкл/выкл (нет записи — как задумано модулем)
     showBlock: true,        // строка отношений в чате (всё подробное — в окне)
     reportDetail: false,    // «У меня проблема!» с историей чата и запросами к помощнику целиком
+    notify: 'key',          // уведомления о том, что изменилось в памяти: all — всё, key — важное, off — выкл (сбои чтения — при all и key)
     look: 'glass',          // вид окна и строки: glass — Smoked Glass; theme — цвета, шрифт и размытие темы таверны (акцент остаётся пепельно-розовым)
 };
 
@@ -24,6 +25,7 @@ export const POSITIONS = [
 ];
 export const DEPTHS = [5, 10, 20, 30];
 export const EVERY = [[1, 'каждый ответ'], [3, 'раз в 3'], [5, 'раз в 5']];
+export const NOTIFY = [['all', 'все', 'fa-bell'], ['key', 'важные', 'fa-star'], ['off', 'выкл', 'fa-bell-slash']];
 
 export function settings() {
     const all = ctx().extensionSettings;
@@ -36,6 +38,7 @@ export function settings() {
     if (!DEPTHS.includes(Number(s.depth))) s.depth = DEFAULTS.depth;
     if (!EVERY.some(e => e[0] === Number(s.every))) s.every = DEFAULTS.every;
     if (!['glass', 'theme'].includes(s.look)) s.look = DEFAULTS.look;
+    if (!NOTIFY.some(n => n[0] === s.notify)) s.notify = DEFAULTS.notify;
     return s;
 }
 

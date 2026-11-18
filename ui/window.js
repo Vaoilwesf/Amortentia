@@ -7,11 +7,13 @@
  */
 import { ID, TITLE, ctx, icon, shortName } from '../core/const.js';
 import { clearJournal, downloadReport, journalSize } from '../core/report.js';
+import { logNotes, onLog } from '../core/log.js';
 import { bindWinSettings, syncWinSettings, winSettingsHtml } from './settings.js';
 import { setSetting, settings } from '../core/settings.js';
-import { emptyHtml, footOf, helpHtml, windowHtml } from './view.js';
+import { emptyHtml, footOf, helpHtml, liveHtml, windowHtml } from './view.js';
 
 let win = null;             // { root, tab, built, open:Set|null, done, back }
+let stopLive = null;        // отписка живого журнала
 let source = null;          // () → { state, st } | null
 export const setWindowSource = fn => { source = fn; };
 
@@ -84,6 +86,7 @@ function render(resetScroll = false) {
         else syncWinSettings(body);
     } else if (win.tab === 'help') {
         if (win.built !== 'help') { body.innerHTML = helpHtml(journalSize(), !!settings().reportDetail, win.status); win.built = 'help'; win.status = ''; }
+        renderLive();
     } else {
         // раскрытые панели модулей переживают перерисовку
         const shown = body.querySelectorAll('[data-mod-panel]');
@@ -96,6 +99,23 @@ function render(resetScroll = false) {
 
 export function refreshWindow() { if (win) render(); }
 
+/** Живой журнал во вкладке «Помощь»: перерисовывается сам, пока вкладка открыта */
+function renderLive() {
+    if (!win?.root?.isConnected || win.tab !== 'help') return;
+    const list = win.root.querySelector('.am-live-list');
+    if (!list) return;
+    const { list: html, count } = liveHtml(logNotes());
+    const atTop = list.scrollTop < 8;
+    list.innerHTML = html;
+    if (atTop) list.scrollTop = 0;
+    win.root.querySelector('.am-live-count').textContent = count;
+    const size = journalSize();
+    const meta = win.root.querySelector('.am-help-meta');
+    if (meta && !win.status) meta.textContent = !size.notes && !size.reads ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`;
+    const clear = win.root.querySelector('[data-am="clear"]');
+    if (clear) clear.disabled = !size.notes && !size.reads;
+}
+
 // #endregion
 
 // #region Открыть и закрыть
@@ -107,6 +127,7 @@ function close() {
     const { root, done, back } = win;
     win = null;
     root.remove();
+    stopLive?.();
     document.documentElement.classList.remove('am-open');
     try { back?.focus?.({ preventScroll: true }); } catch (e) { /* фокус вернуть некуда */ }
     done();
@@ -184,6 +205,7 @@ export function openWindow(tab = 'rel') {
 
     document.body.append(root);
     document.documentElement.classList.add('am-open');
+    stopLive = onLog(renderLive);
     render(true);
     root.querySelector('.am-tab[aria-selected="true"]')?.focus({ preventScroll: true });
     return closed;

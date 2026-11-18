@@ -3,7 +3,7 @@
  * Пока: включить, инфоблок в чате и где он, профиль помощника, как часто он читает и сколько сообщений помнит; ниже — модули.
  */
 import { ICON, ID, TITLE, esc, icon } from '../core/const.js';
-import { DEPTHS, EVERY, POSITIONS, onSettings, setSetting, settings } from '../core/settings.js';
+import { DEPTHS, EVERY, NOTIFY, POSITIONS, onSettings, setSetting, settings } from '../core/settings.js';
 import { allModules } from '../core/modules.js';
 import { listProfiles, resolveProfile, sendSide, reasonOf } from '../core/side.js';
 import { clearJournal, downloadReport } from '../core/report.js';
@@ -22,6 +22,12 @@ export function formHtml(where) {
                     ${POSITIONS.map(([v, t, i]) => `<button type="button" role="radio" data-pos="${v}" aria-checked="${s.position === v}" class="${s.position === v ? 'rl-on' : ''}">${icon(i)}<span>${t}</span></button>`).join('')}
                 </div>
             </div>
+            <div class="rl-set-row"><span class="rl-set-label">Уведомления</span>
+                <div class="rl-seg" role="radiogroup">
+                    ${NOTIFY.map(([v, t, i]) => `<button type="button" role="radio" data-notify="${v}" aria-checked="${s.notify === v}" class="${s.notify === v ? 'rl-on' : ''}">${icon(i)}<span>${t}</span></button>`).join('')}
+                </div>
+            </div>
+            <small class="rl-set-note">Что изменилось в памяти пары после чтения — это уйдёт основной модели в следующей заметке. «Важные»: отношения, сближение и отдаление, обещания, планы, обиды, тайны. Сбои чтения показываются всегда, кроме «выкл».</small>
         </section>
         <section class="rl-set-sec">
             <div class="rl-set-title">${icon('fa-feather-pointed')}Помощник</div>
@@ -107,10 +113,12 @@ export function bindForm(root) {
         const pos = e.target.closest('[data-pos]');
         const depth = e.target.closest('[data-depth]');
         const every = e.target.closest('[data-every]');
+        const ntf = e.target.closest('[data-notify]');
         const act = e.target.closest('[data-rl-set]');
         if (pos) setSetting('position', pos.dataset.pos);
         else if (depth) setSetting('depth', Number(depth.dataset.depth));
         else if (every) setSetting('every', Number(every.dataset.every));
+        else if (ntf) setSetting('notify', ntf.dataset.notify);
         else if (act?.dataset.rlSet === 'refresh') fillProfiles(root);
         else if (act?.dataset.rlSet === 'ping') ping(root);
         else if (act?.dataset.rlSet === 'report') downloadReport().catch(err => console.error('[Amortentia] журнал не собрался', err));
@@ -123,6 +131,7 @@ export function syncForm(root) {
     const s = settings();
     root.querySelectorAll('[data-pos]').forEach(b => { const on = b.dataset.pos === s.position; b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     root.querySelectorAll('[data-every]').forEach(b => { const on = Number(b.dataset.every) === Number(s.every); b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
+    root.querySelectorAll('[data-notify]').forEach(b => { const on = b.dataset.notify === s.notify; b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     root.querySelectorAll('[data-depth]').forEach(b => { const on = Number(b.dataset.depth) === Number(s.depth); b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     const en = root.querySelector('[data-set="enabled"]');
     if (en) en.checked = !!s.enabled;
@@ -154,6 +163,7 @@ export function winSettingsHtml() {
             ${setRow('Включить расширение', 'Отношения, скрытые заметки для основной модели и чтения помощника.', toggle('enabled', !!s.enabled, 'Включить расширение'))}
             ${setRow('Инфоблок в чате', 'Короткая строка: отношения, его чувство и направление.', toggle('showBlock', !!s.showBlock, 'Инфоблок в чате'))}
             ${setRow('Расположение инфоблока', 'Относительно последнего ответа персонажа.', sel('position', 'Расположение инфоблока', POSITIONS.map(([v, t]) => [v, t[0].toUpperCase() + t.slice(1)]), s.position), true)}
+            ${setRow('Уведомления', 'Что изменилось в памяти пары после чтения — это уйдёт основной модели в следующей заметке. Сбои чтения — всегда, кроме «Выключены».', sel('notify', 'Уведомления', [['all', 'Все изменения'], ['key', 'Только важные'], ['off', 'Выключены']], s.notify), true)}
         </div>
         <div class="am-set-title">Помощник</div>
         <div class="am-card am-set-card">
@@ -183,6 +193,7 @@ export function bindWinSettings(root) {
         else if (key === 'position') setSetting('position', el.value);
         else if (key === 'every') setSetting('every', Number(el.value));
         else if (key === 'depth') setSetting('depth', Number(el.value));
+        else if (key === 'notify') setSetting('notify', el.value);
     });
     root.addEventListener('click', e => {
         const t = e.target.closest('[data-am-toggle]');
@@ -206,7 +217,7 @@ export function syncWinSettings(root) {
         if (key.startsWith('mod:')) { const m = allModules().find(x => x.id === key.slice(4)); on = !!(s.modules?.[m?.id] ?? m?.defaultOn ?? true); } else on = !!s[key];
         t.setAttribute('aria-checked', on);
     });
-    for (const key of ['position', 'every', 'depth', 'profile']) {
+    for (const key of ['position', 'every', 'depth', 'profile', 'notify']) {
         const sel = root.querySelector(`select[data-set="${key}"]`);
         if (sel && [...sel.options].some(o => o.value === String(s[key]))) sel.value = String(s[key]);
     }

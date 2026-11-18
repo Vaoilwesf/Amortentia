@@ -20,6 +20,8 @@ import { isOpening, isRead, lastBotIndex, recordOf, saveChat, stateAfter, stateB
 import { dropBlock, drawBlock, holdBlock, setBlockSource, watchChat } from './ui/block.js';
 import { mountDrawer } from './ui/settings.js';
 import { openWindow, refreshWindow, setWindowSource } from './ui/window.js';
+import { restyleToasts } from './ui/notify.js';
+import { watchInfluence } from './ui/influence.js';
 
 import realism from './modules/realism/index.js';
 
@@ -244,8 +246,10 @@ function init() {
     on(E.GENERATE_AFTER_COMBINE_PROMPTS, onTextPrompt);
     for (const evt of [E.CHARACTER_MESSAGE_RENDERED, E.USER_MESSAGE_RENDERED, E.MESSAGE_UPDATED, E.MORE_MESSAGES_LOADED]) on(evt, scheduleRender);
 
+    watchInfluence(tab => openWindow(tab));
     onSettings(key => {
         if (key === 'enabled' && !settings().enabled) stopReading();
+        if (key === 'look') restyleToasts();
         inject();
         renderAll();
     });
