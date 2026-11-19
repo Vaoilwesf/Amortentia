@@ -9,6 +9,7 @@
 import { TITLE, esc, icon } from '../core/const.js';
 import { BASIS, KINDS, SHIFTS, TRAITS } from '../core/engine.js';
 import { activeModules, call, modState } from '../core/modules.js';
+import { pinsOf } from '../core/store.js';
 
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
 const replies = n => (n % 10 === 1 && n % 100 !== 11 ? 'ответ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'ответа' : 'ответов');
@@ -182,9 +183,9 @@ function eventsCard(state) {
 
 function modulesHtml(state, open) {
     const list = activeModules().map(m => {
-        const p = call(m, 'panel', { state, mod: modState(state, m) }, null);
+        const p = call(m, 'panel', { state, mod: modState(state, m), pins: pinsOf(m.id) }, null);
         if (!p) return '';
-        const isOpen = open?.has(m.id) ?? false;
+        const isOpen = open?.has(m.id) ?? m.id === 'psychology';
         return `<details class="am-card am-module" data-mod-panel="${esc(m.id)}"${isOpen ? ' open' : ''}>
             <summary><span>${esc(p.title || m.title)}</span>${icon('fa-chevron-down')}</summary>
             <div class="am-module-content">${p.html}</div>
@@ -263,24 +264,11 @@ export function helpHtml(size, detail, status = '') {
         </section>
         <section class="am-card am-live">
             <div class="am-card-head"><div class="am-card-title">Ход работы</div><span class="am-hint am-live-count"></span></div>
-            <div class="am-help-text">Записи с момента открытия страницы: чтения помощника, изменения памяти пары (они попадут в следующую заметку для основной модели), предупреждения и ошибки. Новые записи сверху.</div>
-            <div class="am-live-list" role="log" aria-live="polite"></div>
+            <div class="am-live-status" role="status"></div>
+            <div class="am-help-text">Всё, что Амортенция делает с открытия страницы: какие ответы читает и почему пропускает, запросы к помощнику и его ответы, что изменилось в памяти пары, какая заметка ушла основной модели, ошибки и что с ними делать. Свежее сверху; запись со стрелкой раскрывается.</div>
+            <div class="am-live-list am-log-list" role="log" aria-live="polite"></div>
         </section>
     </div>`;
-}
-
-const LIVE_ICON = { info: 'fa-circle-info', warn: 'fa-triangle-exclamation', error: 'fa-circle-xmark', event: 'fa-heart-pulse' };
-
-/** Живой журнал: свежее сверху, ошибки и изменения видно сразу */
-export function liveHtml(notes) {
-    if (!notes.length) return { list: '<div class="am-empty">Записей пока нет.</div>', count: '' };
-    const errors = notes.filter(n => n.kind === 'error').length;
-    const warns = notes.filter(n => n.kind === 'warn').length;
-    const list = notes.slice(-120).reverse().map(n => `<div class="am-live-row am-live-${n.kind}">
-        ${icon(LIVE_ICON[n.kind] || 'fa-circle')}<time>${esc(n.time)}</time>${n.source ? `<b>${esc(n.source)}</b>` : ''}<span>${esc(n.text)}</span>
-    </div>`).join('');
-    const count = [`записей ${notes.length}`, errors ? `ошибок ${errors}` : '', warns ? `предупреждений ${warns}` : ''].filter(Boolean).join(' · ');
-    return { list, count };
 }
 
 // #endregion

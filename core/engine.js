@@ -57,7 +57,14 @@ export const SHIFTS = {
     mixed: { label: 'противоречиво', en: 'mixed', sign: 0, arrow: '↕' },
 };
 
-const MAX = { open: 30, closed: 12, traits: 24, facts: 80, events: 60, text: 240, long: 600 };
+/** Поля «отношения сейчас» и чувств — как они называются в журнале */
+const FIELDS = [
+    ['rel', 'status', 'кто они друг другу'], ['rel', 'dynamic', 'динамика'], ['rel', 'summary', 'что происходит'], ['rel', 'outlook', 'куда движутся'],
+    ['rel', 'shift', 'направление'], ['him', 'feels', 'что он чувствует'], ['him', 'wants', 'чего хочет'], ['him', 'hides', 'что скрывает'],
+    ['him', 'feeling', 'его чувство'], ['her', 'shown', 'что показала она'],
+];
+
+const MAX = { open: 30, closed: 12, traits: 24, facts: 80, events: 60, archive: 300, text: 240, long: 600 };
 
 // #endregion
 
@@ -75,6 +82,7 @@ export function createState() {
         traits: [],          // [{ id, who, kind, text, basis, since, touched }]
         facts: [],           // [{ turn, text }]
         events: [],          // [{ turn, sign, text }]
+        archive: { open: [], traits: [], facts: [] },   // что не поместилось в рабочие списки: не теряется, в заметку не идёт
         seq: { t: 0, w: 0 },
         full: { turn: 0, hash: '' },   // когда помощник последний раз видел карточку и персону целиком
         last: null,          // что изменило последнее чтение
@@ -97,8 +105,15 @@ export function parseSections(text) {
     for (const raw of String(text ?? '').replace(ODD_SPACES, ' ').split(/\r?\n/)) {
         const line = raw.trim().replace(/^[-*•]\s+/, '').replace(/^\*\*(.+?)\*\*/, '$1');
         if (!line || line.startsWith('```')) continue;
-        const head = line.match(/^\[\s*(\/)?\s*([A-Za-z_]+)\s*\]$/);
-        if (head) { cur = head[1] ? null : head[2].toUpperCase(); if (cur) out[cur] ??= []; continue; }
+        const head = line.match(/^\[\s*(\/)?\s*([A-Za-z_]+)\s*\](.*)$/);
+        if (head) {
+            cur = head[1] ? null : head[2].toUpperCase();
+            if (cur) out[cur] ??= [];
+            // «[NOW] status: …» в одну строку — содержимое после заголовка тоже берём
+            const rest = head[3].trim().replace(/^[—–-]\s*/, '');
+            if (cur && /^[A-Za-z_]+\s*[:=]/.test(rest)) out[cur].push(rest);
+            continue;
+        }
         if (cur) out[cur].push(line);
     }
     return out;
@@ -111,9 +126,13 @@ export function kv(line) {
 }
 
 const unquote = s => String(s || '').trim().replace(/^["«“]|["»”]$/g, '').trim();
-/** «ничего не изменилось» — поле не трогаем */
-const EMPTY = /^(|-|—|–|none|same|unchanged|no change|n\/a|нет|без изменений|прежнее)$/i;
-const said = v => !EMPTY.test(unquote(v).replace(/[.\s]+$/, ''));
+/** «ничего не изменилось» — поле не трогаем (строку можно и не писать) */
+const KEEP = /^(|-|—|–|same|unchanged|no change|n\/a|без изменений|прежнее|то же)$/i;
+/** «больше нет» — поле очищается: ничего не скрывает, ничего не хочет от неё */
+const CLEAR = /^(none|nothing|clear|cleared|nothing now|no longer|нет|ничего|больше нет|уже нет)$/i;
+const bare = v => unquote(v).replace(/[.\s]+$/, '');
+const said = v => !KEEP.test(bare(v));
+export const cleared = v => CLEAR.test(bare(v));
 const parts = v => String(v).split('|').map(x => x.trim());
 const idOf = (v, letter) => { const m = String(v).match(new RegExp(`\\b${letter}\\s*(\\d+)\\b`, 'i')); return m ? `${letter}${m[1]}` : null; };
 const oneOf = (v, dict, fallback) => { const k = String(v || '').toLowerCase().match(/[a-z]+/)?.[0]; return k && dict[k] ? k : fallback; };
@@ -125,24 +144,26 @@ export function parseMemory(sections) {
         const [k, v] = kv(line);
         if (!k || !said(v)) continue;
         if (k === 'shift') out.now.shift = oneOf(v, SHIFTS, 'steady');
-        else if (['status', 'dynamic', 'summary', 'outlook'].includes(k)) out.now[k] = unquote(v);
+        else if (['dynamic', 'outlook'].includes(k)) out.now[k] = cleared(v) ? '' : unquote(v);
+        else if (['status', 'summary'].includes(k) && !cleared(v)) out.now[k] = unquote(v);
     }
     for (const line of sections.HIM || []) {
         const [k, v] = kv(line);
         if (!k || !said(v)) continue;
-        if (k === 'feeling') { const [f, c] = parts(v); out.him.feeling = unquote(f); out.him.cause = unquote(c || ''); }
-        else if (['feels', 'wants', 'hides'].includes(k)) out.him[k] = unquote(v);
+        if (k === 'feeling') { if (cleared(v)) continue; const [f, c] = parts(v); out.him.feeling = unquote(f); out.him.cause = unquote(c || ''); }
+        else if (['feels', 'wants', 'hides'].includes(k)) out.him[k] = cleared(v) ? '' : unquote(v);
     }
     for (const line of sections.HER || []) {
         const [k, v] = kv(line);
-        if (k === 'shown' && said(v)) out.her.shown = /^unknown|^unclear|^неясно|^пока неясно/i.test(unquote(v)) ? '' : unquote(v);
+        if (k === 'shown' && said(v)) out.her.shown = cleared(v) || /^unknown|^unclear|^неясно|^пока неясно/i.test(unquote(v)) ? '' : unquote(v);
     }
     for (const line of sections.OPEN || []) {
         const [k, v] = kv(line);
-        if (!k || !said(v)) continue;
+        if (!k || !said(v) || cleared(v)) continue;
         const p = parts(v);
         if (k === 'add') {
-            // add: kind | whose | text | private
+            // add: kind | whose | text | private; номер в начале («add: t3 | intent | …») — лишний, отбрасываем
+            if (/^t\s*\d+$/i.test(p[0])) p.shift();
             const kind = oneOf(p[0], KINDS, null);
             const who = oneOf(p[1], WHO, null);
             const text = unquote(kind ? (who ? p[2] : p[1]) : p[0]);
@@ -155,10 +176,11 @@ export function parseMemory(sections) {
     }
     for (const line of sections.TRAITS || []) {
         const [k, v] = kv(line);
-        if (!k || !said(v)) continue;
+        if (!k || !said(v) || cleared(v)) continue;
         const p = parts(v);
         if (k === 'add') {
             // add: whose | kind | text | basis
+            if (/^w\s*\d+$/i.test(p[0])) p.shift();
             const who = oneOf(p[0], WHO, null);
             const kind = oneOf(who ? p[1] : p[0], TRAITS, null);
             const at = (who ? 1 : 0) + (kind ? 1 : 0);
@@ -176,7 +198,7 @@ export function parseMemory(sections) {
     for (const line of sections.FACTS || []) {
         const [k, v] = kv(line);
         const text = unquote(k === 'fact' ? v : k ? '' : line);
-        if (text && said(text)) out.facts.push(text);
+        if (text && said(text) && !cleared(text)) out.facts.push(text);
     }
     return out;
 }
@@ -216,6 +238,7 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
     const changes = [];      // [{ sign, text }] — карточка «События»
     const skipped = [];      // что отброшено и почему — для журнала
     const was = { status: s.rel.status, shift: s.rel.shift };
+    const old = JSON.stringify({ rel: s.rel, him: s.him, her: s.her });
 
     // отношения сейчас и чувства: пусто — не трогаем
     for (const [k, v] of Object.entries(mem.now || {})) s.rel[k] = k === 'shift' ? v : short(v, k === 'summary' || k === 'outlook' ? MAX.long : MAX.text);
@@ -223,6 +246,12 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
     for (const [k, v] of Object.entries(mem.him || {})) s.him[k] = short(v, k === 'feeling' ? 80 : k === 'cause' ? 140 : MAX.long);
     if ('shown' in (mem.her || {})) s.her.shown = short(mem.her.shown, MAX.long);
     if (tag?.feeling) { s.him.feeling = short(tag.feeling, 80); s.him.cause = short(tag.cause || '', 140); }
+    // что из «отношений сейчас» и чувств обновилось — тоже уходит основной модели
+    const updated = [];
+    if (!first) {
+        const prev = JSON.parse(old);
+        for (const [part, key, label] of FIELDS) if ((prev[part][key] || '') !== (s[part][key] || '')) updated.push(label);
+    }
     if (!first && s.rel.status && was.status && s.rel.status !== was.status) changes.push({ type: 'status', sign: SHIFTS[s.rel.shift]?.sign || 0, text: `Теперь: ${s.rel.status}` });
 
     // незавершённое
@@ -291,12 +320,32 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
         if (addFact(s, f, turn) && !first) changes.push({ type: 'fact', sign: 0, text: short(f) });
     }
 
-    // размеры: открытое не теряем, закрытого держим немного, факты — самые свежие
+    // размеры: лишнее уходит в архив (не пропадает и видно в журнале), в работе — самое живое
+    s.archive ??= { open: [], traits: [], facts: [] };
+    const toArchive = (list, items, label) => {
+        if (!items.length) return;
+        list.push(...items);
+        skipped.push(`в архив (${label}): ${items.map(x => x.id || short(x.text, 40)).join(', ')}`);
+    };
     const openNow = s.open.filter(x => !x.end);
-    const closed = s.open.filter(x => x.end).sort((a, b) => b.endTurn - a.endTurn).slice(0, MAX.closed);
-    s.open = [...openNow.slice(-MAX.open), ...closed.reverse()];
-    s.traits = s.traits.slice(-MAX.traits);
-    s.facts = s.facts.slice(-MAX.facts);
+    const closed = s.open.filter(x => x.end).sort((a, b) => b.endTurn - a.endTurn);
+    let keepOpen = openNow;
+    if (openNow.length > MAX.open) {
+        // дольше всех не тронутые и не обиды/обещания — первыми в архив
+        const rank = x => x.touched + (WEIGHT[x.kind] || 0);
+        const stay = new Set([...openNow].sort((a, b) => rank(b) - rank(a)).slice(0, MAX.open));
+        toArchive(s.archive.open, openNow.filter(x => !stay.has(x)), 'открытое');
+        keepOpen = openNow.filter(x => stay.has(x));
+    }
+    toArchive(s.archive.open, closed.slice(MAX.closed), 'закрытое');
+    s.open = [...keepOpen, ...closed.slice(0, MAX.closed).reverse()];
+    if (s.traits.length > MAX.traits) {
+        const stay = new Set([...s.traits].sort((a, b) => b.touched - a.touched).slice(0, MAX.traits));
+        toArchive(s.archive.traits, s.traits.filter(x => !stay.has(x)), 'черты');
+        s.traits = s.traits.filter(x => stay.has(x));
+    }
+    if (s.facts.length > MAX.facts) { toArchive(s.archive.facts, s.facts.slice(0, s.facts.length - MAX.facts), 'факты'); s.facts = s.facts.slice(-MAX.facts); }
+    for (const k of ['open', 'traits', 'facts']) s.archive[k] = s.archive[k].slice(-MAX.archive);
 
     if (first) {
         changes.push({ type: 'first', sign: 0, text: s.rel.status ? `Начало: ${s.rel.status}` : 'Первое чтение' });
@@ -304,7 +353,7 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
     if (fullHash) s.full = { turn, hash: fullHash };
 
     s.events = [...(s.events || []), ...changes.map(c => ({ turn, sign: c.sign, text: short(c.text) }))].slice(-MAX.events);
-    s.last = { turn, first, span, changes, skipped, shift: s.rel.shift, mods: [] };
+    s.last = { turn, first, span, changes, updated, skipped, shift: s.rel.shift, mods: [] };
     s.ready = true;
     return s;
 }

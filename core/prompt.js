@@ -26,13 +26,23 @@ const head = (char, user) => `[${char} & ${user} — private notes for the write
 /** Последняя строка заметки: он действует сам, но ничего не обязан */
 export const initiative = (char, user) => `${char} acts from his own character and feelings. He may take initiative — make plans, invite, surprise, raise a hard topic — or not, as the moment allows; ordinary scenes are fine and not every scene is romantic. Open items are his own thoughts and business, not orders: he may act on them, delay, change his mind or drop them. Consequences stay until something real changes them. He owes ${user} nothing and does not wait for her to lead. He never writes ${user}'s thoughts or feelings.`;
 
-export function buildInject(state, char, user, modLines = []) {
+/** Память отстаёт от чата — честно сказать об этом, а не выдавать старое за свежее */
+export function staleLine({ behind = 0, busy = false } = {}) {
+    if (!behind && !busy) return '';
+    const what = behind ? `the last ${behind === 1 ? 'reply is' : `${behind} replies are`} not analysed yet${busy ? ' (analysis in progress)' : ''}` : 'the latest reply is still being analysed';
+    return `Memory status: ${what}. Where these notes and the story differ, the story wins.`;
+}
+
+export function buildInject(state, char, user, modLines = [], stale = {}) {
     const mods = modLines.filter(Boolean);
     if (!state?.ready) return mods.length ? [head(char, user), ...mods].join('\n') : '';
     const { rel, him, her } = state;
     const out = [head(char, user)];
+    const late = staleLine(stale);
+    if (late) out.push(late);
     if (rel.status || rel.dynamic) out.push(`Where things stand: ${[end(rel.status), clip(rel.dynamic, 160)].filter(Boolean).join(' — ')}.`);
-    if (rel.summary) out.push(`Going on: ${clip(rel.summary, 320)}.`);
+    // сцену основная модель видит сама: здесь только суть, коротко
+    if (rel.summary) out.push(`Going on: ${clip(rel.summary, 180)}.`);
     const he = [];
     if (him.feels) he.push(`${clip(him.feels, 200)}.`);
     else if (him.feeling) he.push(`${end(him.feeling)}${him.cause ? ` (${end(him.cause)})` : ''}.`);
@@ -83,7 +93,7 @@ const HONESTY = (char, user) => `Rules:
 6. Attraction is not love. Mixed feelings and indifference are normal. ${char} does not have to love ${user}, though he may come to want a relationship on his own.
 7. Real relationships are not always healthy: jealousy, control, possessiveness, selfishness and cheating happen. Record them plainly when the story shows them.
 8. A weakness is not a permanent label: after conflicts a person may learn to speak openly or shut down further — but not from one good talk.
-9. Nothing changed — leave the field out. An ordinary day with no change is a valid answer.
+9. Nothing changed — leave the line out (or write same). Something no longer holds (he hides nothing now, wants nothing from her now) — write none: that clears it. An ordinary day with no change is a valid answer.
 10. Close an open item only with what the new lines show. Nothing expires on its own. Check the open items every time: once one is settled or no longer stands, close it with done or dropped instead of changed.
 11. An open item is something still unsettled that can shape what happens next: an intent, plan, promise, grudge, secret, lie or a question that really matters to them. What already happened is a fact, not an open item; a passing moment ("will they talk now?") is neither.
 12. A trait is a lasting pattern, not one reaction. ${user}'s traits come from the persona, or once the same behaviour repeats in the story.
@@ -158,7 +168,7 @@ removed: <w#> | <why it no longer holds>
 [HIM]${first ? '' : ' — only the lines that changed'}
 feels: <what ${char} feels toward ${user}, with contradictions if any>
 wants: <what he wants from her and from this relationship>
-hides: <what he keeps to himself, or none>
+hides: <what he keeps to himself; none if nothing anymore>
 feeling: <his feeling toward her now, 2-6 words> | <its cause, under 12 words>
 [/HIM]
 [HER]
@@ -182,7 +192,7 @@ Kinds of open items: ${KIND_IDS}. Kinds of traits: ${TRAIT_IDS}. Basis: ${BASIS_
  * @param {{feeling,cause}[]} o.notes скрытые строки основной модели за эти ответы, по порядку
  * @param {{section,task}[]} o.tasks задания модулей
  */
-export function buildHelperMessages({ state, first, full = first, span = 1, sources, notes = [], tasks = [], char, user }) {
+export function buildHelperMessages({ state, first, full = first, span = 1, sources, notes = [], tasks = [], time = '', char, user }) {
     const system = `You are the relationship keeper for a roleplay between ${char} (the character, he) and ${user} (the user's persona, she). You observe and remember; you never write the story. You reply only with the sections the task asks for: "key: value" lines, notes in the story's language, keys, kinds and ids in English.`;
 
     const material = [
@@ -191,13 +201,14 @@ export function buildHelperMessages({ state, first, full = first, span = 1, sour
         sources.lore ? `<lore>\n${sources.lore}\n</lore>` : '',
         full ? '' : `<card>Not repeated this time: what matters from the card and persona is already in memory under TRAITS.</card>`,
         `<story>\n${sources.story || '—'}\n</story>`,
+        time ? `<time>${time}</time>` : '',
         `<memory>\n${memory(state)}\n</memory>`,
         notes.length ? `<writer_notes>\n${notes.map(n => `${char} feels: ${n.feeling}${n.cause ? ` — ${n.cause}` : ''}`).join('\n')}\n</writer_notes>` : '',
     ].filter(Boolean).join('\n\n');
 
     const scope = first
-        ? `First reading: fill everything from scratch, judging by the card, the persona, the opening and the story so far, as it stands at the end of the story.`
-        : `Judge only the lines marked [NEW]: what happened and how each of them took it. Earlier lines and memory are background.${span > 1 ? ` [NEW] covers ${span} replies: report the total change.` : ''} Reply only with what changed; an empty section is fine.${full ? ' The card and persona are shown in full again: add a trait only if memory does not have it yet.' : ''}`;
+        ? `First reading: fill everything from scratch, judging by the card, the persona, the opening and the story so far, as it stands at the end of the story.${sources.report?.earliest > 3 ? ` Only the end of a long story is shown (from message ${sources.report.earliest}): earlier events are not visible. Do not invent their shared history; what is unclear stays unknown or general.` : ''}`
+        : `Judge only the lines marked [NEW]: what happened and how each of them took it. Earlier lines and memory are background.${span > 1 ? ` [NEW] covers ${span} replies: report the total change.` : ''} Reply only with what changed, but always write every section header, even for a section with nothing new.${full ? ' The card and persona are shown in full again: add a trait only if memory does not have it yet.' : ''}`;
 
     const task = [
         scope,

@@ -10,14 +10,21 @@ import { settings, isActive } from './settings.js';
 import { activeModules, call, modState } from './modules.js';
 import { applyTurn, parseMemory, parseSections } from './engine.js';
 import { buildHelperMessages } from './prompt.js';
-import { gatherSources, reasonOf, resolveProfile, sendSide, sourcesHash } from './side.js';
+import { gatherSources, hintFor, reasonOf, resolveProfile, sendSide, sourcesHash, sourcesLine } from './side.js';
+import { storyTimeAt, timeNote } from './clock.js';
 import { readTag } from './tag.js';
-import { isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, printOf, putRecord, repliesSince, saveChat, stateBefore } from './store.js';
+import { isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, pinsOf, printOf, putRecord, repliesSince, saveChat, stateBefore } from './store.js';
 
 let job = null;                 // { index, ctl }
 const FULL_EVERY = 10;          // раз во столько чтений помощник снова видит карточку и персону целиком
 const SECTIONS = ['NOW', 'HIM', 'HER', 'OPEN', 'TRAITS', 'FACTS'];
 const hasMemory = sections => SECTIONS.some(k => k in sections);
+/** Без этих секций чтение неполное: отношения и чувства есть в каждом ответе, секции модулей — тоже */
+const REQUIRED = ['NOW', 'HIM'];
+/** Чего не хватает в ответе: обязательные секции и секции включённых модулей */
+export function missingOf(sections, modSections = []) {
+    return [...REQUIRED, ...modSections].filter(k => !(k in sections));
+}
 const history = [];             // последние чтения — для «У меня проблема!» (без текста, только устройство)
 export const readHistory = () => history.slice();
 const exchanges = [];           // три последних запроса к помощнику целиком — только для подробного журнала
@@ -81,8 +88,15 @@ export function repliesLeft(index) {
  */
 export function readReply(index, { again = false } = {}) {
     const msg = ctx().chat?.[index];
-    if (!isActive() || !msg || msg.is_user || msg.is_system || isNarration(msg) || isOpening(index)) return;
-    if (!again && (isRead(msg) || repliesLeft(index) > 0)) return;
+    if (!isActive() || !msg || msg.is_user || msg.is_system || isNarration(msg)) return;
+    if (isOpening(index)) { log.event(`ответ #${index}: приветствие не читается — чтение начнётся с первого ответа на твоё сообщение`, 'чтение'); return; }
+    if (!again && isRead(msg)) { log.event(`ответ #${index}: этот текст уже прочитан — без запроса`, 'чтение'); return; }
+    const left = again ? 0 : repliesLeft(index);
+    if (left > 0) {
+        const every = Number(settings().every) || 1;
+        log.event(`ответ #${index}: не читаю — до чтения ещё ${left} ${left === 1 ? 'ответ' : left < 5 ? 'ответа' : 'ответов'} (стоит «раз в ${every}»); заметка основной модели — из прошлой памяти`, 'чтение');
+        return;
+    }
     if (job) job.ctl.abort();
     failed.delete(index);
     const mine = { index, ctl: new AbortController() };
@@ -90,15 +104,60 @@ export function readReply(index, { again = false } = {}) {
     ping();
     run(index, mine.ctl.signal, mine)
         .catch(e => {
-            if (mine.ctl.signal.aborted) { if (mine.entry && !mine.entry.error) mine.entry.error = 'отменено: чат перезагрузился или сменился'; log.warn(`ответ #${index}: чтение отменено — чат перезагрузился, сменился или пошёл новый ответ`); return; }
+            if (mine.ctl.signal.aborted) { if (mine.entry && !mine.entry.error) mine.entry.error = 'отменено: чат перезагрузился или сменился'; log.warn(`ответ #${index}: чтение прервано — чат перезагрузился, сменился или пошёл новый ответ; дочитаю, когда всё успокоится`); return; }
             const why = reasonOf(e);
             failed.set(index, why);
-            log.error(`ответ #${index}: ${why}`);
+            const hint = hintFor(why);
+            log.error(`ответ #${index} не прочитан: ${why}${hint ? `. Что делать: ${hint}` : ''}`, 'чтение', e);
             done({ index, error: why });
             if (mine.entry) { mine.entry.ok = false; mine.entry.error = why; }
             if (mine.exchange) mine.exchange.error = why;
         })
         .finally(() => { if (job === mine) { job = null; ping(); } });
+}
+
+/**
+ * Ответ оборвался: помощник закрывал секции ([/NOW]…), а последняя осталась незакрытой и последняя строка
+ * без точки → эту строку не берём (в ней обрывок вроде «выгнал Ольгу с»). Возвращает отброшенную строку.
+ */
+function cutLine(text, sections) {
+    const t = String(text || '').trim();
+    if (!t || !/\[\/[A-Za-z_]+\]/.test(t) || /\[\/[A-Za-z_]+\]$/.test(t)) return '';
+    const lastLine = t.split(/\r?\n/).pop().trim();
+    if (/[.!?…»")\]]$/.test(lastLine)) return '';
+    for (const lines of Object.values(sections)) {
+        if (lines.length && lastLine.endsWith(lines[lines.length - 1])) { lines.pop(); return lastLine; }
+    }
+    return '';
+}
+
+/** Что изменило чтение — одной строкой, без текста ролевой (он в подробностях) */
+function summaryOf(last) {
+    const parts = [];
+    if (last.first) parts.push('память заполнена с нуля');
+    if (last.updated?.length) parts.push(`обновлено: ${last.updated.join(', ')}`);
+    const count = (types, word) => { const n = (last.changes || []).filter(c => types.includes(c.type)).length; if (n) parts.push(`${word} ${n}`); };
+    count(['add'], 'новых пунктов');
+    count(['done', 'dropped', 'broken'], 'закрыто пунктов');
+    count(['change'], 'изменилось пунктов');
+    count(['trait'], 'черт');
+    count(['fact'], 'фактов');
+    const byMod = {};
+    for (const n of last.mods || []) byMod[n.module] = (byMod[n.module] || 0) + 1;
+    for (const [id, n] of Object.entries(byMod)) parts.push(`${id === 'psychology' ? 'психология' : id}: изменений ${n}`);
+    if (last.skipped?.length) parts.push(`отброшено ${last.skipped.length} (повторы или неверные номера)`);
+    return parts.length ? parts.join(' · ') : 'ничего не поменялось — день без перемен, заметка прежняя';
+}
+function detailOf(state) {
+    const l = state.last;
+    const lines = [];
+    if (l.updated?.length) lines.push('Обновлено:', ...l.updated.map(k => `  · ${k}`));
+    if (l.changes?.length) lines.push('Изменения:', ...l.changes.map(c => `  · ${c.text}`));
+    if (l.mods?.length) lines.push('Модули:', ...l.mods.map(c => `  · ${c.text}${c.why ? ` (почему: ${c.why})` : ''}`));
+    if (l.skipped?.length) lines.push('Отброшено:', ...l.skipped.map(x => `  · ${x}`));
+    if (l.partial?.length) lines.push(`Неполный ответ: нет ${l.partial.map(k => `[${k}]`).join(', ')}`);
+    lines.push('', `Сейчас: ${state.rel.status || '—'} · ${state.rel.dynamic || '—'}`, `Открыто пунктов: ${state.open.filter(x => !x.end).length} · черт: ${state.traits.length} · фактов: ${state.facts.length}`);
+    return lines.join('\n');
 }
 
 async function run(index, signal, mine = {}) {
@@ -121,7 +180,7 @@ async function run(index, signal, mine = {}) {
     }
     const tag = readTag(msg.mes);
     const mods = activeModules();
-    const tasks = mods.map(m => ({ section: m.section, task: call(m, 'ask', { state: before, mod: modState(before, m), first }, '') })).filter(t => t.task);
+    const tasks = mods.map(m => ({ section: m.section, task: call(m, 'ask', { state: before, mod: modState(before, m), first, pins: pinsOf(m.id) }, '') })).filter(t => t.task);
 
     const depth = Number(settings().depth) || 10;
     // «новое» — всё после прошлого чтения (или, если его не было, последнее сообщение игрока и этот ответ);
@@ -134,10 +193,14 @@ async function run(index, signal, mine = {}) {
     const hash = sourcesHash(sources);
     if (!full && before.full?.hash && before.full.hash !== hash) full = true;
     if (!full && !before.full?.hash) full = true;     // старая запись (до 0.4): карточку целиком помощник ещё не видел
-    const messages = buildHelperMessages({ state: before, first, full, span, sources, notes, tasks, char: shortName(c.name2), user: shortName(c.name1) });
+    // время сюжета (Almanac): сколько прошло с прошлого чтения — от этого зависят стадии чувств
+    const storyNow = storyTimeAt(index);
+    const time = timeNote(storyNow, before.time ?? null);
+    const messages = buildHelperMessages({ state: before, first, full, span, sources, notes, tasks, time, char: shortName(c.name2), user: shortName(c.name1) });
 
     const model = profile.model || (profile.direct ? 'текущее подключение таверны' : 'профиль без модели');
-    log.info(`ответ #${index}${first ? ' (первое чтение)' : `, ответов с прошлого чтения: ${span}`}${full ? ', карточка целиком' : ''}: ${model}; скрытых строк: ${notes.length}; модулей: ${mods.length}`);
+    const what = first ? 'первое чтение: карточка, персона и начало истории' : `${span === 1 ? 'новый ответ' : `ответы с #${lastRead + 1} по #${index} (${span})`}${full ? ', карточка и персона целиком' : ''}`;
+    log.info(`читаю ответ #${index}: ${what} · скрытых строк ${notes.length}${mods.length ? ` · модули: ${mods.map(m => m.title).join(', ')}` : ''}`, 'чтение', `Источники: ${sourcesLine(sources, full)}`);
     const entry = { index, first, full, span, notes: notes.length, model, ok: false, error: '', ms: null, len: null, shape: '' };
     mine.entry = entry;
     remember(entry);
@@ -146,16 +209,24 @@ async function run(index, signal, mine = {}) {
     exchanges.push(exchange);
     if (exchanges.length > 3) exchanges.shift();
     const t0 = Date.now();
-    let text = await sendSide(profile, messages, signal);
+    const ask = (msgs, why) => sendSide(profile, msgs, signal, 4000, { source: 'помощник', reason: `ответ #${index}${why}` });
+    let text = await ask(messages, '');
     let sections = parseSections(text);
-    // сломанный ответ (нет ни одной нашей секции) — один повтор с напоминанием о формате
-    if (!hasMemory(sections) && !signal.aborted) {
-        log.warn(`ответ #${index}: помощник ответил не по формату — повторяю`);
+    const modSections = mods.filter(m => tasks.some(t => t.section === m.section)).map(m => m.section);
+    // сломанный или неполный ответ (нет секций вовсе или нет обязательных) — один повтор с напоминанием о формате
+    let missing = missingOf(sections, modSections);
+    if (missing.length && !signal.aborted) {
+        const none = !hasMemory(sections);
+        log.warn(`ответ #${index}: ${none ? 'помощник ответил не по формату (нет секций [NOW], [HIM]…)' : `в ответе помощника нет ${missing.map(k => `[${k}]`).join(', ')}`} — повторяю с напоминанием`, 'чтение', text);
         const again = messages.map(m => ({ ...m }));
-        again[again.length - 1].content += '\n\nYour previous reply did not use the sections. Reply again with the [NOW] [HIM] [HER] [OPEN] [TRAITS] [FACTS] sections exactly as described, and nothing else.';
-        text = await sendSide(profile, again, signal);
+        again[again.length - 1].content += `\n\nYour previous reply ${none ? 'did not use the sections' : `had no ${missing.map(k => `[${k}]`).join(', ')} section`}. Reply again with every section header exactly as described, even when a section has nothing new (write the header and "same"), and nothing else: no thinking, no comments.`;
+        text = await ask(again, ', повтор');
         sections = parseSections(text);
+        missing = missingOf(sections, modSections);
     }
+    // ответ оборвался на полуслове (лимит или обрыв связи) — последнюю строку не берём, она неполная
+    const cut = cutLine(text, sections);
+    if (cut) log.warn(`ответ #${index}: ответ помощника оборвался — последнюю неполную строку не беру`, 'чтение', cut);
     exchange.text = text;
     entry.ms = Date.now() - t0;
     entry.len = text.length;
@@ -163,11 +234,15 @@ async function run(index, signal, mine = {}) {
 
     entry.shape = shapeOf(sections);
     if (!hasMemory(sections)) throw new Error('в ответе помощника нет секций памяти ([NOW], [HIM], [OPEN]…)');
+    // частичный ответ: что пришло — применяем, чего нет — остаётся как было; чтение помечено как неполное
+    entry.partial = missing;
+    if (missing.length) log.warn(`ответ #${index}: ответ помощника неполный — нет ${missing.map(k => `[${k}]`).join(', ')}; эти части памяти остались прежними`, 'чтение', text);
     const after = applyTurn(before, parseMemory(sections), { first, tag, span, fullHash: full ? hash : '' });
+    if (storyNow != null) after.time = storyNow;
 
     for (const m of mods) {
         const lines = sections[m.section] || [];
-        const notes = call(m, 'apply', { state: after, mod: modState(after, m), lines, first }, []);
+        const notes = call(m, 'apply', { state: after, mod: modState(after, m), lines, first, pins: pinsOf(m.id) }, []);
         if (Array.isArray(notes)) after.last.mods.push(...notes.map(x => ({ ...x, module: m.id })));
     }
 
@@ -181,7 +256,7 @@ async function run(index, signal, mine = {}) {
     putRecord(msg, print, after);
     entry.ok = true;
     saveChat();
+    after.last.partial = missing;
+    log.info(`ответ #${index} прочитан${missing.length ? ' не полностью' : ''} за ${(entry.ms / 1000).toFixed(1)} с: ${summaryOf(after.last)}`, 'чтение', detailOf(after));
     done({ index, state: after });
-    const open = after.open.filter(x => !x.end).length;
-    log.info(`ответ #${index}: изменений ${after.last.changes.length}, направление ${after.rel.shift}; открыто ${open}, черт ${after.traits.length}, фактов ${after.facts.length}${after.last.skipped.length ? `; отброшено: ${after.last.skipped.join(', ')}` : ''}`);
 }

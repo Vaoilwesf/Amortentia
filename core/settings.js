@@ -39,6 +39,8 @@ export function settings() {
     if (!EVERY.some(e => e[0] === Number(s.every))) s.every = DEFAULTS.every;
     if (!['glass', 'theme'].includes(s.look)) s.look = DEFAULTS.look;
     if (!NOTIFY.some(n => n[0] === s.notify)) s.notify = DEFAULTS.notify;
+    // «Реализм» стал «Психологией»: выключенный реализм — выключенная психология
+    if (s.modules && 'realism' in s.modules) { if (!('psychology' in s.modules)) s.modules.psychology = s.modules.realism; delete s.modules.realism; }
     return s;
 }
 

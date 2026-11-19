@@ -129,7 +129,7 @@ test('скрытая строка основной модели — свежее
 });
 
 test('свадьба — не конец, расставание — не возврат: память продолжается, реализм напоминает', async () => {
-    const realism = (await import('../modules/realism/index.js')).default;
+    const realism = (await import('../modules/psychology/index.js')).default;
     let s = first(START);
     s = next(s, '[NOW]\nstatus: Женаты\nshift: closer\n[/NOW]\n[FACTS]\nfact: Поженились\n[/FACTS]');
     s = next(s, '[OPEN]\nadd: plan | both | съездить к её родителям\n[/OPEN]');
@@ -138,7 +138,7 @@ test('свадьба — не конец, расставание — не воз
     s = next(s, '[NOW]\nstatus: Расстались\nshift: apart\n[/NOW]');
     const text = realism.inject({ state: s });
     assert.ok(text.includes('does not come back by itself') && !text.includes('ordinary days'));
-    assert.ok(realism.inject({ state: createState() }).includes('People do not change'));
+    assert.equal(realism.inject({ state: createState() }), '');           // до первого чтения — ничего
 });
 
 test('перенос записи 0.3: стадия, шкалы словами, вехи — факты, «Вкус» — черты', () => {
@@ -266,4 +266,307 @@ test('журнал: устройство ответа помощника без 
     const shape = shapeOf(parseSections('[NOW]\nstatus: Встречаются\nshift: closer\n[HIM]\nfeeling: нежность | поцелуй\n[OPEN]\nadd: promise | him | позвонить вечером\ndone: t3 | позвонил\n[TRAITS]\nchanged: w2 | стал прямее'));
     assert.ok(shape.includes('shift=closer') && shape.includes('+promise') && shape.includes('done=t3') && shape.includes('changed=w2'), shape);
     for (const text of ['Встречаются', 'нежность', 'позвонить', 'позвонил', 'прямее']) assert.ok(!shape.includes(text), text);
+});
+
+test('ответ «думающей» модели: заголовок с текстом в той же строке, номер в add, рассуждения между секциями', () => {
+    const text = `[NOW] status: знакомые
+Need not repeat dynamic root? Check wants: fine.
+[HIM]
+feeling: облегчение | пёс, а не мужчина
+[OPEN]
+add: t3 | intent | him | поговорить с Ольгой в понедельник | private
+Wait add t3 kind intent him, private?
+[TRAITS]
+add: w7 | him | weakness | ревнует молча | seen`;
+    const m = mem(text);
+    assert.equal(m.now.status, 'знакомые');
+    assert.equal(m.him.feeling, 'облегчение');
+    assert.equal(m.open.length, 1);
+    assert.deepEqual([m.open[0].kind, m.open[0].text, m.open[0].private], ['intent', 'поговорить с Ольгой в понедельник', true]);
+    assert.equal(m.traits[0].text, 'ревнует молча');
+});
+
+test('журнал видит, что обновились поля, даже без новых пунктов', () => {
+    let s = first(START);
+    s = next(s, '[NOW]\nsummary: Гуляют в сквере с дочкой.\n[HIM]\nwants: Побыть с ними до отъезда.');
+    assert.deepEqual(s.last.updated, ['что происходит', 'чего хочет']);
+    assert.equal(s.last.changes.length, 0);
+});
+
+test('реализм: «по-мужски» — не «муж», «бывшие» — расстались', async () => {
+    const realism = (await import('../modules/psychology/index.js')).default;
+    const s = first(START);
+    s.rel.status = 'знакомые, он ухаживает сдержанно'; s.rel.dynamic = 'он по-мужски ревнует';
+    assert.ok(!realism.inject({ state: s }).includes('share a life'));
+    s.rel.status = 'Женаты';
+    assert.ok(realism.inject({ state: s }).includes('share a life'));
+    s.rel.status = 'бывшие жених и невеста';
+    assert.ok(realism.inject({ state: s }).includes('does not come back'));
+});
+
+// #region Психология 0.5 — сценарии из ТЗ (то, что проверяется без модели: разбор, память, заметка, правки)
+
+const PSY_FIRST = [
+    'attach: unknown | пока не видно, как он сближается | card | tentative',
+    'conflict: на обвинения отвечает шуткой, потом замолкает | card | confirmed',
+    'defenses: прячет обиду за юмором | card | confirmed',
+    'triggers: упрёки, что работа ему важнее семьи | card | confirmed',
+    'emotion: new | любовь | Даша | двадцать лет брака | active | shown | unknown',
+];
+async function psyStart() {
+    const psy = (await import('../modules/psychology/index.js')).default;
+    const s = first(START);
+    const mod = psy.init();
+    psy.apply({ state: s, mod, first: true, lines: PSY_FIRST });
+    return { psy, s, mod };
+}
+const step = (psy, s, mod, lines, pins) => { s.turn += 1; return psy.apply({ state: s, mod, first: false, lines, pins }); };
+
+test('психология: тип привязанности может быть «не определено», у пунктов портрета — основание и уверенность', async () => {
+    const { psy, s, mod } = await psyStart();
+    assert.equal(mod.portrait.attach.style, 'unknown');
+    assert.equal(mod.portrait.attach.sure, 'tentative');
+    assert.equal(mod.portrait.defenses.basis, 'card');
+    const text = psy.inject({ state: s, mod });
+    assert.ok(text.startsWith('[Psychological continuity for {{char}} — apply as context, not as scripted actions]'));
+    assert.ok(!/leans|attachment/i.test(text), 'неизвестный тип в заметку не идёт');
+    assert.ok(text.includes('Pattern: прячет обиду за юмором'));
+    assert.ok(text.includes('Choose his actual words and actions from the scene'));
+});
+
+test('ТЗ 1 · любовь + злость: злость добавляется рядом, любовь не исчезает', async () => {
+    const { psy, s, mod } = await psyStart();
+    step(psy, s, mod, ['emotion: new | злость | Даша | обвинила его в равнодушии | arising | shown | если она признает, что он старался']);
+    assert.deepEqual(mod.emotions.map(e => e.name), ['любовь', 'злость']);
+    const text = psy.inject({ state: s, mod });
+    assert.ok(text.includes('злость toward Даша — обвинила его в равнодушии (just arisen)'));
+    assert.ok(text.includes('любовь toward Даша') && text.includes('These coexist.'));
+});
+
+test('ТЗ 2 и 9 · секрет без вины, знания: тайна — пункт ядра, психология хранит только «не установлено»', async () => {
+    const { psy, s, mod } = await psyStart();
+    step(psy, s, mod, ['unknown: его вина в истории с Алёной не установлена', 'unknown: Даша не знает всей истории с Алёной']);
+    assert.equal(mod.emotions.length, 1, 'тайна не родила вину или тревогу');
+    assert.ok(psy.inject({ state: s, mod }).includes('Not established / he does not know: его вина в истории с Алёной не установлена'));
+    assert.ok(psy.ask({ first: false, mod }).includes('a secret is not guilt'));
+    assert.ok(psy.ask({ first: false, mod }).includes('Facts the reader knows but {{char}} does not cannot drive his choices'));
+    step(psy, s, mod, ['unknown: none']);
+    assert.equal(mod.unknown.length, 0);
+});
+
+test('ТЗ 3 · усталость без вспышки: нагрузка — обстоятельство, а не приказ срываться', async () => {
+    const { psy, s, mod } = await psyStart();
+    step(psy, s, mod, ['load: вторые сутки без сна из-за ревизии | seen']);
+    const text = psy.inject({ state: s, mod });
+    assert.ok(text.includes('Load: вторые сутки без сна из-за ревизии. It changes what is easy for him, not one fixed reaction.'));
+    assert.ok(!/less patience|irritab|snap/i.test(text));
+    assert.ok(psy.ask({ first: false, mod }).includes('tiredness is not irritability'));
+    step(psy, s, mod, ['load: none']);
+    assert.equal(mod.load, null);
+});
+
+test('ТЗ 4 · извинение без мгновенного сброса: фаза меняется по содержанию, причина не теряется', async () => {
+    const { psy, s, mod } = await psyStart();
+    step(psy, s, mod, ['emotion: new | обида | Даша | упрёк в равнодушии | active | shown | признание, что упрёк был несправедлив']);
+    const notes = step(psy, s, mod, ['emotion: e2 | обида | Даша | | easing | shown | ']);
+    const hurt = mod.emotions.find(e => e.id === 'e2');
+    assert.equal(hurt.phase, 'easing');
+    assert.equal(hurt.cause, 'упрёк в равнодушии', 'пустая причина в ответе не стирает прежнюю');
+    assert.equal(hurt.change, 'признание, что упрёк был несправедлив');
+    assert.ok(notes.some(n => n.text === 'Обида: ослабевает (Даша)'));
+    // и обратно — фазы не обязаны идти по порядку
+    step(psy, s, mod, ['emotion: e2 | обида | Даша | она повторила упрёк | arising | shown | ']);
+    assert.equal(mod.emotions.find(e => e.id === 'e2').phase, 'arising');
+    assert.ok(psy.ask({ first: false, mod }).includes('An apology changes things by its content; it does not reset the conflict.'));
+});
+
+test('ТЗ 5 · уважительный отказ не равен отказу от человека — правило есть в задании', async () => {
+    const { psy, mod } = await psyStart();
+    assert.ok(psy.ask({ first: false, mod }).includes('A refusal of an act is not a refusal of the person'));
+});
+
+test('ТЗ 6 · план и противоречие: мотив — не план; решение живёт в [OPEN] и не превращается в поступок', async () => {
+    const { psy, s, mod } = await psyStart();
+    let core = next(s, '[OPEN]\nadd: intent | him | взять отгул в пятницу и побыть с семьёй\n[/OPEN]');
+    const id = core.open.find(x => x.text.includes('отгул')).id;
+    Object.assign(s, { open: core.open, turn: core.turn - 1 });
+    step(psy, s, mod, [`motive: new | быть рядом с семьёй | срочная ревизия на работе | ${id}`]);
+    assert.equal(mod.motives[0].open, id);
+    assert.equal(core.open.find(x => x.id === id).end, '', 'намерение не стало сделанным');
+    core = next(core, `[OPEN]\nchanged: ${id} | ревизию перенесли на пятницу — отгул под вопросом\n[/OPEN]`);
+    const item = core.open.find(x => x.id === id);
+    assert.equal(item.end, '');
+    assert.ok(item.how.includes('под вопросом'));
+    assert.ok(psy.inject({ state: s, mod }).includes(`Pulls: wants быть рядом с семьёй, but срочная ревизия на работе (${id})`));
+    assert.ok(psy.ask({ first: false, mod }).includes('A motive is not a plan'));
+});
+
+test('ТЗ 8 · тихая сцена: «same» ничего не меняет и не порождает уведомлений', async () => {
+    const { psy, s, mod } = await psyStart();
+    const before = JSON.stringify(mod);
+    const notes = step(psy, s, mod, ['emotion: same', 'trust: same', 'load: same', 'effect: none']);
+    assert.equal(notes.length, 0);
+    assert.equal(JSON.stringify(mod), before);
+    assert.ok(psy.ask({ first: false, mod }).includes('do not invent drama'));
+});
+
+test('ТЗ 10 · время: ночь без событий не лечит — фазы двигает только ответ помощника', async () => {
+    const { psy, s, mod } = await psyStart();
+    step(psy, s, mod, ['emotion: new | обида | Даша | упрёк | active | shown | ']);
+    s.turn += 5;                                            // прошли чтения без строк о ней
+    psy.apply({ state: s, mod, first: false, lines: [] });
+    assert.equal(mod.emotions.find(e => e.name === 'обида').phase, 'active');
+    assert.ok(psy.ask({ first: false, mod }).includes('time alone does not heal'));
+});
+
+test('ТЗ 11 и 12 · ручная правка закреплена в чате: помощник не перезаписывает, свайп её не теряет', async () => {
+    const chat = [];
+    const meta = {};
+    globalThis.SillyTavern = { getContext: () => ({ chat, chatMetadata: meta, extensionSettings: {}, saveChat() {} }) };
+    const { putRecord, printOf, stateBefore, pinsOf } = await import('../core/store.js');
+    const { psy, s, mod } = await psyStart();
+    s.mods = { psychology: mod };
+    chat.push({ is_user: true, mes: 'привет' }, { is_user: false, mes: 'Ответ один', swipe_id: 0, extra: {} });
+    putRecord(chat[1], printOf(chat[1].mes), s);
+    // игрок закрепил «чем защищается»
+    const pins = pinsOf('psychology');
+    const box = { querySelector: n => ({ value: { style: 'anxious', how: 'боится, что его оставят', defenses: 'уходит в работу', conflict: mod.portrait.conflict.text, needs: '', triggers: mod.portrait.triggers.text, soothe: '', contexts: '' }[n.match(/name="(\w+)"/)[1]] ?? '' }) };
+    assert.ok(psy.action({ name: 'save', el: { closest: () => box }, mod, pins }));
+    assert.equal(pins.portrait.defenses.text, 'уходит в работу');
+    assert.equal(pins.portrait.attach.style, 'anxious');
+    assert.equal(pins.portrait.conflict, undefined, 'не тронутые пункты не закрепляются');
+    // следующее чтение пытается переписать — не выходит, но сомнение записано
+    const st = stateBefore(2);
+    const m2 = st.mods.psychology;
+    st.turn += 1;
+    const notes = psy.apply({ state: st, mod: m2, first: false, pins, lines: ['defenses: прячется за юмором | seen | confirmed', 'doubt: defenses | в этой сцене он отшутился, а не ушёл в работу'] });
+    assert.equal(psy.inject({ state: st, mod: m2, pins }).includes('уходит в работу'), true);
+    assert.ok(notes.some(n => n.type === 'psy-doubt'));
+    // свайп: другой текст, записи нет — закрепление живёт в метаданных чата
+    chat[1].swipe_id = 1; chat[1].mes = 'Другой ответ';
+    assert.equal(stateBefore(2).mods.psychology, undefined);
+    assert.equal(pinsOf('psychology').portrait.defenses.text, 'уходит в работу');
+    // снять закрепление: текст остаётся выводом; вернуть автоанализ: ручной текст уходит
+    psy.action({ name: 'unpin', el: { dataset: { key: 'defenses' } }, mod: m2, pins });
+    assert.equal(pins.portrait.defenses, undefined);
+    assert.equal(m2.portrait.defenses.text, 'уходит в работу');
+    assert.equal(m2.portrait.defenses.sure, 'tentative');
+    psy.action({ name: 'auto', el: { dataset: { key: 'attach' } }, mod: m2, pins });
+    assert.equal(pins.portrait.attach, undefined);
+    assert.notEqual(psy.panel({ state: st, mod: m2, pins }).html.includes('боится, что его оставят'), true);
+});
+
+test('ТЗ 14 · отключение: без модуля в заметке нет психологии, память отношений на месте', async () => {
+    const { buildInject } = await import('../core/prompt.js');
+    const { psy, s, mod } = await psyStart();
+    const withPsy = buildInject(s, 'Фома', 'Даша', [psy.inject({ state: s, mod })]);
+    const without = buildInject(s, 'Фома', 'Даша', []);
+    assert.ok(withPsy.includes('Psychological continuity'));
+    assert.ok(!without.includes('Psychological continuity') && without.includes('Where things stand: Знакомы'));
+});
+
+test('ТЗ 17 · сбой помощника: пустой или частичный ответ не портит память', async () => {
+    const { missingOf } = await import('../core/reader.js');
+    const { psy, s, mod } = await psyStart();
+    const before = JSON.stringify(mod);
+    psy.apply({ state: s, mod, first: false, lines: [] });
+    assert.equal(JSON.stringify(mod), before);
+    assert.deepEqual(missingOf(parseSections('[NOW]\nstatus: same\n[HIM]\n'), ['PSY']), ['PSY']);
+    assert.deepEqual(missingOf(parseSections('[OPEN]\n'), []), ['NOW', 'HIM']);
+    // строка без смысла не создаёт пустое чувство
+    psy.apply({ state: s, mod, first: false, lines: ['emotion: new | | | | arising'] });
+    assert.equal(mod.emotions.length, 1);
+});
+
+test('рамки непрерывности вместо сценария: заменяют список, в уведомление — влияние с причиной', async () => {
+    const { psy, s, mod } = await psyStart();
+    const notes = step(psy, s, mod, [
+        'continuity: обида не снята — не играть ссору решённой',
+        'continuity: про отгул он ещё ничего не решил',
+        'effect: Фома всё ещё задет упрёком, хотя хочет помириться | упрёк не обсудили',
+    ]);
+    assert.equal(notes[0].type, 'effect');
+    assert.equal(notes[0].why, 'упрёк не обсудили');
+    assert.ok(psy.inject({ state: s, mod }).includes('Continuity: обида не снята — не играть ссору решённой; про отгул он ещё ничего не решил.'));
+    step(psy, s, mod, ['continuity: none']);
+    assert.equal(mod.continuity.length, 0);
+    assert.ok(psy.ask({ first: false, mod }).includes('Never prescribe lines, gestures or actions'));
+});
+
+test('старое состояние психологии (стадии, одно доверие, строки поведения) переносится', async () => {
+    const { normalize } = await import('../modules/psychology/index.js');
+    const mod = normalize({
+        portrait: { attach: { style: 'fearful', how: 'тянется и ждёт её решения', basis: 'seen' }, conflict: { text: 'резко защищается', basis: 'guess' } },
+        emotions: [{ id: 'e1', name: 'обида', about: 'на Нину', stage: 'fading', helps: 'признание' }],
+        trust: { stage: 'rebuilding', why: 'после извинения' }, load: { level: 'heavy', what: 'бессонная ночь' },
+        behave: [{ do: 'молчит', why: 'устал' }], helps: 'тишина', weighs: 'Азамат', seq: 1,
+    });
+    assert.deepEqual(mod.emotions[0], { id: 'e1', name: 'обида', at: 'на Нину', cause: '', phase: 'easing', basis: 'shown', change: 'признание', since: undefined, touched: undefined });
+    assert.deepEqual(mod.trust, [{ topic: 'в целом', text: 'восстанавливается — после извинения', basis: 'inferred' }]);
+    assert.deepEqual(mod.load, { text: 'бессонная ночь', basis: 'seen' });
+    assert.equal(mod.portrait.conflict.basis, 'inference');
+    assert.equal(mod.portrait.conflict.sure, 'tentative');
+    assert.equal(mod.behave, undefined);
+});
+
+// #endregion
+
+// #region Ядро 0.5: поля, повторное чтение, архив, отставание заметки
+
+test('«none» очищает поле, «same» и пропуск — оставляют', () => {
+    let s = first(START.replace('hides: none', 'hides: что боится показаться скучным'));
+    assert.equal(s.him.hides, 'что боится показаться скучным');
+    s = next(s, '[HIM]\nhides: same\nwants: —\n[/HIM]');
+    assert.equal(s.him.hides, 'что боится показаться скучным');
+    assert.equal(s.him.wants, 'Увидеть её снова');
+    s = next(s, '[HIM]\nhides: none\n[/HIM]');
+    assert.equal(s.him.hides, '');
+    assert.ok(s.last.updated.includes('что скрывает'));
+    s = next(s, '[NOW]\nstatus: none\n[/NOW]');
+    assert.equal(s.rel.status, 'Знакомы', 'статус не стирается');
+});
+
+test('прочитан ли текст — по предложениям, а не по длине', async () => {
+    globalThis.SillyTavern = { getContext: () => ({ chat: [], chatMetadata: {}, extensionSettings: {}, saveChat() {} }) };
+    const { putRecord, printOf, isRead, sigOf, sameText } = await import('../core/store.js');
+    const base = 'Он вошёл и снял пальто. Она молчала у окна. Он поставил чайник. Тишина затянулась. Наконец он сказал, что устал. Она кивнула и отвернулась. Он ушёл в кабинет.';
+    const msg = { is_user: false, mes: base, swipe_id: 0, extra: {} };
+    putRecord(msg, printOf(msg.mes), first(START));
+    msg.mes = `${base} <img src="x.png">`;
+    assert.ok(isRead(msg), 'картинка от другого расширения — тот же текст');
+    msg.mes = base.replace('Тишина затянулась.', 'Тишина затянулась надолго.').replace('Он поставил чайник.', 'Он поставил на плиту старый чайник.');
+    assert.ok(!isRead(msg), 'переписаны два предложения из семи — читать заново, хотя длина почти та же');
+    msg.mes = `${base} Он вернулся с пледом. Она улыбнулась впервые за вечер.`;
+    assert.ok(!isRead(msg), '«продолжить» добавил новое');
+    assert.equal(sameText(sigOf(base), sigOf(base)), 1);
+});
+
+test('переполнение: старое уходит в архив, а не пропадает молча', () => {
+    let s = first(START);
+    const words = 'яблоко гитара самолёт картина велосипед телескоп рояль палатка маяк корабль библиотека сад камин лодка часы фонарь радио книга шахматы зонт пианино карта компас глобус свеча ковёр бинокль кресло шарф перчатки чемодан'.split(' ');
+    const adds = words.map(w => `add: wish | him | купить ${w}`).join('\n');
+    s = next(s, `[OPEN]\n${adds}\n[/OPEN]`);
+    assert.equal(s.open.filter(x => !x.end).length, 30);
+    assert.equal(s.archive.open.length, words.length + 2 - 30);
+    assert.ok(s.last.skipped.some(x => x.startsWith('в архив (открытое)')));
+    assert.ok(s.open.some(x => x.kind === 'promise'), 'обещание осталось в работе');
+});
+
+test('заметка честно говорит, что память отстаёт от чата', async () => {
+    const { buildInject, staleLine } = await import('../core/prompt.js');
+    const s = first(START);
+    assert.equal(staleLine({}), '');
+    assert.ok(buildInject(s, 'Сергей', 'Аня', [], { behind: 2 }).includes('Memory status: the last 2 replies are not analysed yet. Where these notes and the story differ, the story wins.'));
+    assert.ok(staleLine({ busy: true }).includes('still being analysed'));
+    assert.ok(!buildInject(s, 'Сергей', 'Аня', [], {}).includes('Memory status'));
+});
+
+// #endregion
+
+test('время сюжета из Альманаха: словами, без точных часов', async () => {
+    const { spanEn, timeNote } = await import('../core/clock.js');
+    assert.equal(spanEn(600), 'most of a day, or a night');
+    assert.equal(spanEn(3 * 1440), '3 days');
+    assert.ok(timeNote(null, null).includes('not tracked'));
+    assert.ok(timeNote(29000000, 29000000 - 600).includes('Since the previous reading: most of a day'));
 });

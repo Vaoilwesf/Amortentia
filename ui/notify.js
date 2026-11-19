@@ -29,7 +29,8 @@ function host() {
  * Показать уведомление.
  * @param {object} o
  * @param {string} o.title верхняя строка
- * @param {string[]} o.lines до трёх строк текста
+ * @param {string[]} o.lines до трёх строк текста (не обрезаются)
+ * @param {string} [o.why] почему — мелкой строкой внизу
  * @param {string} [o.icon] значок Font Awesome
  * @param {'accent'|'up'|'down'|'calm'|'warn'} [o.tone] цвет значка, полоски и рамки
  * @param {number} [o.time] мс; 0 — пока не закроют
@@ -37,7 +38,7 @@ function host() {
  * @param {Function} [o.onAction] кнопка
  * @param {Function} [o.onOpen] нажатие на саму карточку
  */
-export function toast({ title = TITLE, lines = [], icon: ic = 'fa-heart-pulse', tone = 'accent', time = 7000, action = '', onAction = null, onOpen = null } = {}) {
+export function toast({ title = TITLE, lines = [], why = '', icon: ic = 'fa-heart-pulse', tone = 'accent', time = 7000, action = '', onAction = null, onOpen = null } = {}) {
     const box = host();
     while (box.children.length >= LIMIT) box.firstElementChild.remove();
 
@@ -49,6 +50,7 @@ export function toast({ title = TITLE, lines = [], icon: ic = 'fa-heart-pulse', 
         <div class="am-toast-body">
             <div class="am-toast-title">${esc(title)}</div>
             ${lines.slice(0, 3).map(l => `<div class="am-toast-line">${esc(l)}</div>`).join('')}
+            ${why ? `<div class="am-toast-why">${esc(why)}</div>` : ''}
         </div>
         ${action ? `<button type="button" class="am-toast-act">${esc(action)}</button>` : ''}
         <button type="button" class="am-toast-x" aria-label="Закрыть уведомление">${icon('fa-xmark')}</button>

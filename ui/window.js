@@ -6,10 +6,11 @@
  */
 import { ID, TITLE, ctx, icon, shortName } from '../core/const.js';
 import { clearJournal, downloadReport, journalSize } from '../core/report.js';
-import { logNotes, onLog } from '../core/log.js';
+import { logCountText, logListHtml, onLog } from '../core/log.js';
+import { readHistory } from '../core/reader.js';
 import { bindWinSettings, syncWinSettings, winSettingsHtml } from './settings.js';
 import { setSetting, settings } from '../core/settings.js';
-import { emptyHtml, footOf, helpHtml, liveHtml, windowHtml } from './view.js';
+import { emptyHtml, footOf, helpHtml, windowHtml } from './view.js';
 
 let win = null;             // { root, tab, built, open:Set|null, done, back }
 let stopLive = null;        // отписка живого журнала
@@ -95,16 +96,38 @@ function render(resetScroll = false) {
 
 export function refreshWindow() { if (win) render(); }
 
+const replies = n => (n % 10 === 1 && n % 100 !== 11 ? 'ответ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'ответа' : 'ответов');
+
+/** Сводка над журналом: работает ли и что с последним чтением */
+function statusOf() {
+    const v = source?.();
+    if (!v) return ['off', ctx().groupId ? 'Групповой чат: Амортенция здесь не работает' : 'Расширение выключено или чат не открыт'];
+    if (v.st.reading) return ['busy', 'Помощник сейчас читает историю…'];
+    const last = readHistory().at(-1);
+    const next = v.st.next > 0 ? ` · следующее чтение через ${v.st.next} ${replies(v.st.next)}` : v.st.unread ? ' · последний ответ ждёт чтения' : '';
+    if (v.st.error || (last && !last.ok && last.error && !/отмен/.test(last.error))) return ['bad', `Последнее чтение не прошло${last ? ` (${last.time})` : ''}: ${v.st.error || last.error}. Подробности и что делать — ниже, в красной записи`];
+    if (last?.ok) return ['good', `Работает · последнее чтение в ${last.time} прошло за ${((last.ms || 0) / 1000).toFixed(1)} с${next}`];
+    if (v.st.opening) return ['idle', 'Работает · чтение начнётся с первого ответа персонажа на твоё сообщение'];
+    return ['idle', `Работает · с открытия страницы чтений не было${next}`];
+}
+
 /** Живой журнал во вкладке «Помощь»: перерисовывается сам, пока вкладка открыта */
 function renderLive() {
     if (!win?.root?.isConnected || win.tab !== 'help') return;
     const list = win.root.querySelector('.am-live-list');
     if (!list) return;
-    const { list: html, count } = liveHtml(logNotes());
+    // раскрытые записи остаются раскрытыми после перерисовки
+    const opened = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.k));
     const atTop = list.scrollTop < 8;
-    list.innerHTML = html;
+    list.innerHTML = logListHtml();
+    for (const d of list.querySelectorAll('details[data-k]')) if (opened.has(d.dataset.k)) d.open = true;
     if (atTop) list.scrollTop = 0;
-    win.root.querySelector('.am-live-count').textContent = count;
+    win.root.querySelector('.am-live-count').textContent = logCountText();
+    const [kind, text] = statusOf();
+    const box = win.root.querySelector('.am-live-status');
+    box.className = `am-live-status is-${kind}`;
+    box.innerHTML = `${icon({ good: 'fa-circle-check', bad: 'fa-circle-xmark', busy: 'fa-spinner', off: 'fa-power-off', idle: 'fa-circle-info' }[kind], kind === 'busy' ? 'fa-spin' : '')}<span></span>`;
+    box.querySelector('span').textContent = text;
     const size = journalSize();
     const meta = win.root.querySelector('.am-help-meta');
     if (meta && !win.status) meta.textContent = !size.notes && !size.reads ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`;

@@ -44,6 +44,7 @@ export function formHtml(where) {
                     ${EVERY.map(([n, t]) => `<button type="button" role="radio" data-every="${n}" aria-checked="${Number(s.every) === n}" class="${Number(s.every) === n ? 'rl-on' : ''}"><span>${t}</span></button>`).join('')}
                 </div>
             </div>
+            <div class="am-every-hint rl-hint"${everyHint() ? '' : ' hidden'}>${everyHint()}</div>
             <div class="rl-set-row"><span class="rl-set-label">Помнит сообщений</span>
                 <div class="rl-seg rl-seg-num" role="radiogroup">
                     ${DEPTHS.map(n => `<button type="button" role="radio" data-depth="${n}" aria-checked="${Number(s.depth) === n}" class="${Number(s.depth) === n ? 'rl-on' : ''}">${n}</button>`).join('')}
@@ -89,7 +90,7 @@ async function ping(root) {
     if (prof.error) { out.classList.add('rl-bad'); out.innerHTML = `${icon('fa-circle-xmark')}<span>${esc(prof.error)}</span>`; return; }
     const t = Date.now();
     try {
-        const text = await sendSide(prof, [{ role: 'system', content: 'Connection check.' }, { role: 'user', content: 'Reply with one word: OK' }], null, 50);
+        const text = await sendSide(prof, [{ role: 'system', content: 'Connection check.' }, { role: 'user', content: 'Reply with one word: OK' }], null, 50, { source: 'проверка', reason: 'проверка подключения' });
         out.classList.add('rl-good');
         out.innerHTML = `${icon('fa-circle-check')}<span>${esc(prof.name)}${prof.model ? ` · ${esc(prof.model)}` : ''} — ответил за ${((Date.now() - t) / 1000).toFixed(1)} с: «${esc(String(text).trim().slice(0, 30))}»</span>`;
     } catch (e) {
@@ -126,11 +127,25 @@ export function bindForm(root) {
     });
 }
 
+/** С «Психологией» её память должна успевать за сценой: при редком чтении — предупреждение */
+function everyHint() {
+    const s = settings();
+    const psy = allModules().find(m => m.id === 'psychology');
+    const on = psy && (s.modules?.psychology ?? psy.defaultOn ?? true);
+    const n = Number(s.every) || 1;
+    return on && n > 1 ? `С «Психологией» лучше читать каждый ответ: при «раз в ${n}» её память обновляется с задержкой до ${n - 1} ${n - 1 === 1 ? 'ответа' : 'ответов'}, и основная модель это время опирается на прежнюю.` : '';
+}
+function syncHint(root) {
+    const t = everyHint();
+    root.querySelectorAll('.am-every-hint').forEach(el => { el.textContent = t; el.hidden = !t; });
+}
+
 /** Привести уже открытую форму к текущим настройкам */
 export function syncForm(root) {
     const s = settings();
     root.querySelectorAll('[data-pos]').forEach(b => { const on = b.dataset.pos === s.position; b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     root.querySelectorAll('[data-every]').forEach(b => { const on = Number(b.dataset.every) === Number(s.every); b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
+    syncHint(root);
     root.querySelectorAll('[data-notify]').forEach(b => { const on = b.dataset.notify === s.notify; b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     root.querySelectorAll('[data-depth]').forEach(b => { const on = Number(b.dataset.depth) === Number(s.depth); b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     const en = root.querySelector('[data-set="enabled"]');
@@ -173,7 +188,8 @@ export function winSettingsHtml() {
                 <button type="button" class="am-secondary am-minor" data-rl-set="ping">${icon('fa-plug-circle-check')}Проверить подключение</button>
             </div>
             <div class="rl-ping am-ping" hidden></div>
-            ${setRow('Читает историю', 'Как часто помощник читает новые ответы.', sel('every', 'Частота чтения', EVERY.map(([n]) => [n, EVERY_LABEL[n]]), s.every), true)}
+            ${setRow('Читает историю', 'Как часто помощник читает новые ответы. С «Психологией» лучше каждый ответ.', sel('every', 'Частота чтения', EVERY.map(([n]) => [n, EVERY_LABEL[n]]), s.every), true)}
+            <div class="am-every-hint am-set-hint"${everyHint() ? '' : ' hidden'}>${everyHint()}</div>
             ${setRow('Помнит сообщений', 'Сколько последних сообщений видит помощник.', sel('depth', 'Сколько сообщений помнит помощник', DEPTHS.map(n => [n, String(n)]), s.depth), true)}
         </div>
         ${mods.length ? `<div class="am-set-title">Модули</div>
@@ -221,6 +237,7 @@ export function syncWinSettings(root) {
         const sel = root.querySelector(`select[data-set="${key}"]`);
         if (sel && [...sel.options].some(o => o.value === String(s[key]))) sel.value = String(s[key]);
     }
+    syncHint(root);
 }
 
 // #endregion

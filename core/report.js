@@ -8,7 +8,7 @@
  * В обоих: ключи, ссылки, адреса, пути и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.
  */
 import { ID, TITLE, VERSION, ctx, shortName } from './const.js';
-import { clearLog, logNotes } from './log.js';
+import { clearLog, logEntries } from './log.js';
 import { allModules } from './modules.js';
 import { settings } from './settings.js';
 import { clearReadHistory, readExchanges, readHistory } from './reader.js';
@@ -95,12 +95,19 @@ const cutText = (t, n) => { const x = String(t ?? '').trim(); return x.length > 
 const indent = t => String(t).split('\n').map(l => `    ${l}`).join('\n');
 
 /** Сколько всего в журнале: для подписи у кнопки */
-export const journalSize = () => ({ notes: logNotes().length, reads: readHistory().length });
+export const journalSize = () => ({ notes: logEntries().length, reads: readHistory().length });
 
 /** «Очистить журнал»: записи, чтения и сохранённые запросы — чтобы следующий файл был только про новую проблему */
 export function clearJournal() {
     clearLog();
     clearReadHistory();
+}
+
+/** Психология без текста: сколько чего и с каким основанием */
+function psyShape(m) {
+    const p = Object.entries(m.portrait || {}).filter(([, x]) => x).map(([k, x]) => `${k}:${x.basis || '?'}/${x.sure || '?'}`).join(' ');
+    const phases = (m.emotions || []).map(e => `${e.phase || e.stage}${e.basis === 'inferred' ? '*' : ''}`).join(' ');
+    return `психология: портрет ${p || '—'} · чувств ${(m.emotions || []).length}${phases ? ` (${phases}; * — выведено)` : ''} · доверие по темам ${Array.isArray(m.trust) ? m.trust.length : m.trust ? 1 : 0} · нагрузка ${m.load ? 'есть' : 'нет'} · мотивов ${(m.motives || []).length} · не установлено ${(m.unknown || []).length} · рамок ${(m.continuity || []).length}`;
 }
 
 export async function buildReport({ detail = settings().reportDetail } = {}) {
@@ -151,6 +158,9 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
             `незавершённое: открыто ${open.length} (${count(open, 'kind')}) · закрыто ${st.open.length - open.length} (${count(st.open.filter(x => x.end), 'end')})`,
             `черты: ${st.traits.length} (его ${st.traits.filter(x => x.who === 'him').length}, её ${st.traits.filter(x => x.who === 'her').length}; ${count(st.traits, 'basis')}) · фактов ${st.facts.length} · событий ${st.events.length} · чтений всего ${st.turn} · карточка целиком в чтении ${st.full?.turn || '—'}`,
             `последнее чтение: ${l.first ? 'первое' : `ответов ${l.span || 1}`} · изменений ${(l.changes || []).length}${(l.skipped || []).length ? ` · отброшено: ${l.skipped.join(', ')}` : ''}`,
+            ...(l.partial?.length ? [`последнее чтение неполное: нет ${l.partial.map(k => `[${k}]`).join(', ')}`] : []),
+            `в архиве (не в заметке): открытого ${st.archive?.open?.length || 0} · черт ${st.archive?.traits?.length || 0} · фактов ${st.archive?.facts?.length || 0}`,
+            ...(st.mods?.psychology ? [psyShape(st.mods.psychology)] : []),
             ...(st.legacy ? [`перенесено из 0.3: стадия ${st.legacy.stage} · ${st.legacy.close}/${st.legacy.attr}/${st.legacy.tension}`] : []),
             '');
     } else add('[Память пары сейчас]', 'ещё не прочитана', '');
@@ -165,13 +175,16 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
     add('');
 
     add('[Записи расширения]');
-    const notes = logNotes();
+    const notes = logEntries();
     if (!notes.length) add('пусто');
+    const hh = at => { const d = new Date(at); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':'); };
     for (const n of notes) {
-        // что изменилось в памяти — это текст ролевой: в обычном журнале только сам факт изменения
-        if (n.kind === 'event') add(`${n.time} изменение · ${detail ? n.text : 'текст — только в подробном журнале'}`);
-        else add(`${n.time} ${n.kind === 'error' ? 'ОШИБКА ' : n.kind === 'warn' ? 'внимание ' : ''}${n.text}`);
+        // изменения памяти и запросы с ответами — это текст ролевой: в обычном журнале только сами строки, без текста
+        const text = n.level === 'event' && n.source === 'память' && !detail ? 'текст — только в подробном журнале' : n.text;
+        add(`${hh(n.at)} ${n.level === 'error' ? 'ОШИБКА ' : n.level === 'warn' ? 'внимание ' : ''}${n.source}: ${text}`);
+        if (detail && n.data) add(...n.data.split('\n').slice(0, 400).map(l => `    ${l}`));
     }
+    add('');
 
     if (detail) {
         add('', '════════ ПОДРОБНО ════════', '');
@@ -201,6 +214,8 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
         add('');
 
         if (st.ready && st.mods && Object.keys(st.mods).length) add('[Модули — их состояние]', indent(JSON.stringify(st.mods, null, 2)), '');
+        const pins = c.chatMetadata?.[ID]?.pins;
+        if (pins && Object.values(pins).some(p => Object.keys(p?.portrait || {}).length)) add('[Закреплено вручную в этом чате]', indent(JSON.stringify(pins, null, 2)), '');
 
         add('[Запросы к помощнику — три последних целиком, старые сверху]');
         const ex = readExchanges();

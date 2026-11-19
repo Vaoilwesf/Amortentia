@@ -26,6 +26,19 @@ const coreText = t => String(t || '')
     .replace(/\s+/g, ' ').trim();
 export const printOf = t => String(hashText(coreText(t)));
 
+/** Отпечатки предложений: по ним видно, насколько текст поменялся (правка, «продолжить»), а не только длина */
+export function sigOf(t) {
+    const parts = coreText(t).split(/(?<=[.!?…»"])\s+|\s*\n+\s*/).map(x => x.trim().toLowerCase()).filter(x => x.length > 3);
+    return [...new Set(parts.map(x => (hashText(x) >>> 0).toString(36)))].slice(0, 200);
+}
+/** Доля совпадающих предложений в обе стороны: 1 — тот же текст */
+export function sameText(sigA, sigB) {
+    if (!sigA?.length || !sigB?.length) return sigA?.length === sigB?.length ? 1 : 0;
+    const B = new Set(sigB);
+    const both = sigA.filter(x => B.has(x)).length;
+    return Math.min(both / sigA.length, both / sigB.length);
+}
+
 // #endregion
 
 // #region Записи на сообщениях
@@ -43,12 +56,18 @@ export function recordOf(msg) {
     return rec;
 }
 
-/** Уже прочитан именно этот текст (или почти он — чужая правка, а не «продолжить») */
+/**
+ * Уже прочитан именно этот текст или почти он: совпадает не меньше 90% предложений в обе стороны
+ * (мелкая правка, картинка от другого расширения). «Продолжить», переписанный абзац — уже другой текст, читаем заново.
+ */
+export const SAME_TEXT = 0.9;
 export function isRead(msg) {
     const rec = recordOf(msg);
     if (!rec) return false;
     if (msg.extra[ID][printOf(msg.mes)]) return true;
-    return rec.len == null || coreText(msg.mes).length - rec.len < 300;
+    if (rec.sig) return sameText(sigOf(msg.mes), rec.sig) >= SAME_TEXT;
+    // записи до 0.5 без отпечатков предложений: только мелкий прирост текста
+    return rec.len != null && Math.abs(coreText(msg.mes).length - rec.len) < 80;
 }
 
 /** Записать результат чтения. print — отпечаток того текста, который читали */
@@ -58,7 +77,7 @@ export function putRecord(msg, print, state, extra = {}) {
     // старые записи этого же свайпа больше не нужны: держим по одной на свайп
     const sw = msg.swipe_id ?? 0;
     for (const [k, r] of Object.entries(map)) if (r?.swipe === sw && k !== print) delete map[k];
-    map[print] = { state, swipe: sw, len: coreText(msg.mes).length, at: Date.now(), ...extra };
+    map[print] = { state, swipe: sw, len: coreText(msg.mes).length, sig: sigOf(msg.mes), at: Date.now(), ...extra };
 }
 
 // #endregion
@@ -148,6 +167,19 @@ export function lastUserBefore(index) {
     const chat = ctx().chat || [];
     for (let i = index - 1; i >= 0; i--) if (chat[i]?.is_user) return i;
     return -1;
+}
+
+/**
+ * Закреплённые руками правки модуля — в метаданных чата, а не на ответах: свайп, перегенерация и удаление
+ * их не трогают, с чатом они экспортируются и импортируются, в другом чате их нет.
+ */
+export function pinsOf(id) {
+    const meta = ctx().chatMetadata;
+    if (!meta) return {};
+    meta[ID] ??= { start: createState() };
+    meta[ID].pins ??= {};
+    meta[ID].pins[id] ??= {};
+    return meta[ID].pins[id];
 }
 
 export function saveChat() {

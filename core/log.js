@@ -1,56 +1,142 @@
 /*
- * Записи о работе расширения: чтения, что изменилось в памяти, предупреждения, ошибки.
- * Пишутся в консоль и в память: из памяти собирается живой журнал во вкладке «Помощь» и файл «У меня проблема!».
- * Без импортов: пишут сюда все.
+ * Журнал Амортенции: всё, что расширение делает, в одном месте — с раскрывающимися подробностями и выгрузкой.
+ * Устроен как журнал Stork (Даша): записи с уровнем, источником, строкой и подробностями; свои строки в консоли
+ * и ошибки из файлов расширения перехватываются; список в окне — свежее сверху.
+ * Консоль браузера для этого плохо годится: её мало кто открывает, чужие расширения пишут туда же,
+ * а после перезагрузки она пустая.
+ *
+ * Модуль ничего не импортирует: сюда пишут все, и любой импорт обратно замкнул бы круг.
  */
+const LIMIT = 600;
+const DATA_LIMIT = 40000;
+const PREFIX = '[Amortentia]';
+const entries = [];
+const listeners = new Set();
+let installed = false;
 
-const KEEP = 400;
-const notes = [];
-const watchers = new Set();
+const stringify = value => {
+    if (value instanceof Error) {
+        const cause = value.cause ? `\ncause: ${stringify(value.cause)}` : '';
+        return `${value.stack || `${value.name}: ${value.message}`}${cause}`;
+    }
+    if (typeof value === 'string') return value;
+    try { return JSON.stringify(value, null, 2); } catch { return String(value); }
+};
 
-let queued = false;
-/** Подряд пришедшие записи — одна перерисовка журнала */
-function changed() {
-    if (queued) return;
-    queued = true;
+export const logEntries = () => entries;
+/** Подписка на новые записи → функция отписки */
+export const onLog = listener => { listeners.add(listener); return () => listeners.delete(listener); };
+
+let pending = false;
+function emit() {
+    // пачка записей подряд — одна перерисовка
+    if (pending) return;
+    pending = true;
     setTimeout(() => {
-        queued = false;
-        for (const fn of watchers) { try { fn(); } catch (e) { /* журнал не роняет сам себя */ } }
-    }, 150);
+        pending = false;
+        for (const listener of listeners) { try { listener(entries); } catch { /* журнал не роняет сам себя */ } }
+    }, 200);
 }
 
 /**
- * @param {'info'|'warn'|'error'|'event'} kind event — что расширение изменило в памяти пары
- * @param {string} text
- * @param {string} [source] кто пишет: чтение, помощник, память, код
+ * @param {'info'|'warn'|'error'|'request'|'response'|'event'} level
+ *        event — что изменилось в памяти пары и события таверны
+ * @param {string} source кто пишет: чтение, помощник, память, заметка, событие, настройки
+ * @param {string} text одна строка о том, что случилось
+ * @param {any} [data] подробности: раскрываются в журнале и уходят в подробную выгрузку
  */
-function note(kind, text, source = '') {
-    const d = new Date();
-    const time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
-    notes.push({ at: d.getTime(), time, kind, source, text: String(text) });
-    if (notes.length > KEEP) notes.shift();
-    (kind === 'error' ? console.error : kind === 'warn' ? console.warn : console.debug)(`[Amortentia] ${text}`);
-    changed();
+export function logEvent(level, source, text, data) {
+    const entry = { at: Date.now(), level, source: String(source ?? ''), text: String(text ?? '') };
+    if (data !== undefined && data !== null && data !== '') {
+        const full = stringify(data);
+        entry.data = full.length > DATA_LIMIT ? `${full.slice(0, DATA_LIMIT)}\n… (ещё ${full.length - DATA_LIMIT} знаков обрезано)` : full;
+    }
+    entries.push(entry);
+    if (entries.length > LIMIT) entries.splice(0, entries.length - LIMIT);
+    // «·» после префикса — чтобы перехват консоли не записал ту же строку второй раз
+    const say = level === 'error' ? console.error : level === 'warn' ? console.warn : console.debug;
+    say(`${PREFIX}· ${entry.source}: ${entry.text}`);
+    emit();
+    return entry;
 }
 
+/** Короткие вызовы для кода расширения */
 export const log = {
-    info: (t, src = 'чтение') => note('info', t, src),
-    warn: (t, src = 'чтение') => note('warn', t, src),
-    error: (t, src = 'чтение') => note('error', t, src),
-    event: (t, src = 'память') => note('event', t, src),
+    info: (t, src = 'чтение', data) => logEvent('info', src, t, data),
+    warn: (t, src = 'чтение', data) => logEvent('warn', src, t, data),
+    error: (t, src = 'чтение', data) => logEvent('error', src, t, data),
+    event: (t, src = 'память', data) => logEvent('event', src, t, data),
 };
 
-export const logNotes = () => notes.slice();
-export const clearLog = () => { notes.length = 0; changed(); };
-/** Подписка на новые записи (живой журнал) → функция отписки */
-export const onLog = fn => { watchers.add(fn); return () => watchers.delete(fn); };
-
-/** Ошибки, вылетевшие из файлов самого расширения (а не чужие), — тоже в журнал */
-let catching = false;
-export function catchErrors() {
-    if (catching) return;
-    catching = true;
-    const ours = e => /third-party\/Amortentia\//i.test(`${e?.filename || ''} ${e?.stack || ''}`);
-    window.addEventListener('error', ev => { if (ours(ev) || ours(ev.error)) note('error', `сбой в коде: ${ev.message}${ev.lineno ? ` (строка ${ev.lineno})` : ''}`, 'код'); });
-    window.addEventListener('unhandledrejection', ev => { if (ours(ev.reason)) note('error', `сбой в коде: ${ev.reason?.message || ev.reason}`, 'код'); });
+export function clearLog() {
+    entries.length = 0;
+    emit();
 }
+
+/**
+ * Свои строки в консоли и ошибки из файлов расширения — тоже в журнал. Чужие строки проходят мимо.
+ */
+export function installLogCapture() {
+    if (installed) return;
+    installed = true;
+    for (const [method, level] of [['warn', 'warn'], ['error', 'error']]) {
+        const original = console[method].bind(console);
+        console[method] = (...args) => {
+            if (typeof args[0] === 'string' && args[0].startsWith(PREFIX) && !args[0].startsWith(`${PREFIX}·`)) {
+                const [first, ...rest] = args;
+                logEvent(level, 'консоль', first.slice(PREFIX.length).trim(), rest.length ? rest.map(stringify).join('\n') : undefined);
+            }
+            return original(...args);
+        };
+    }
+    const ours = value => /third-party\/Amortentia\//i.test(String(value ?? ''));
+    window.addEventListener('error', event => {
+        if (ours(event.filename) || ours(event.error?.stack)) logEvent('error', 'ошибка в коде', event.message, event.error ?? `${event.filename}:${event.lineno}`);
+    });
+    window.addEventListener('unhandledrejection', event => {
+        if (ours(event.reason?.stack)) logEvent('error', 'ошибка в коде', event.reason?.message ?? String(event.reason), event.reason);
+    });
+}
+/** Старое имя */
+export const catchErrors = installLogCapture;
+
+const time = at => {
+    const date = new Date(at);
+    const two = n => String(n).padStart(2, '0');
+    return `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+};
+
+/**
+ * Журнал текстом, старое сверху: то, что уходит в файл.
+ * withData — с подробностями (в них текст ролевой: только для подробного журнала).
+ */
+export function logText({ withData = true } = {}) {
+    return entries.map(entry => {
+        const head = `${time(entry.at)} ${entry.level.toUpperCase()} ${entry.source}: ${entry.text}`;
+        return entry.data && withData ? `${head}\n${entry.data.split('\n').map(line => `    ${line}`).join('\n')}` : head;
+    }).join('\n');
+}
+
+// #region Список в окне
+
+const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const ICONS = { info: 'fa-circle-info', warn: 'fa-triangle-exclamation', error: 'fa-circle-xmark', request: 'fa-arrow-up', response: 'fa-arrow-down', event: 'fa-heart-pulse' };
+
+export function logCountText() {
+    const errors = entries.filter(entry => entry.level === 'error').length;
+    const requests = entries.filter(entry => entry.level === 'request').length;
+    return entries.length ? `записей ${entries.length} · запросов ${requests}${errors ? ` · ошибок ${errors}` : ''}` : '';
+}
+
+/** Свежее сверху; длинные подробности сворачиваются */
+export function logListHtml(max = 150) {
+    if (!entries.length) return '<div class="am-empty">Журнал пуст: с открытия страницы Амортенция ничего не делала.</div>';
+    return entries.slice(-max).reverse().map(entry => {
+        const head = `<i class="fa-solid ${ICONS[entry.level] ?? 'fa-circle'}" aria-hidden="true"></i><time>${time(entry.at)}</time><b>${escape(entry.source)}</b><span>${escape(entry.text)}</span>`;
+        return entry.data
+            ? `<details class="am-log-row is-${entry.level}" data-k="${entry.at}:${entry.text.length}"><summary>${head}</summary><pre>${escape(entry.data)}</pre></details>`
+            : `<div class="am-log-row is-${entry.level}">${head}</div>`;
+    }).join('');
+}
+
+// #endregion
