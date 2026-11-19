@@ -108,21 +108,22 @@ function himCard(state, st, name) {
     const live = st.live?.feeling ? st.live : null;
     const feeling = live?.feeling || state.him.feeling;
     const cause = live ? live.cause : state.him.cause;
-    return card(`Что чувствует ${esc(name)}`, live ? 'Свежий ответ' : '', `
+    // заголовок, крупная строка и подписи не повторяют одно слово: «чувствует» — только в заголовке
+    return card(`${esc(name)} сейчас`, live ? 'Свежий ответ' : '', `
         ${feeling ? `<div class="am-now-feeling">${esc(cap(feeling))}</div>` : ''}
         ${cause ? `<div class="am-now-reason">${esc(cap(cause))}</div>` : ''}
         ${feeling && (state.him.feels || state.him.wants || state.him.hides) ? '<div class="am-now-divider"></div>' : ''}
-        ${row('Чувствует', state.him.feels)}
+        ${row('Если глубже', state.him.feels)}
         ${row('Хочет', state.him.wants)}
         ${row('Скрывает', state.him.hides)}
-        ${live ? '<div class="am-now-foot">Чувство — по скрытой строке основной модели, остальное — с прошлого чтения</div>' : ''}`, 'am-now-card');
+        ${live ? '<div class="am-now-foot">Верхняя строка — из свежего ответа, ниже — с прошлого чтения помощника</div>' : ''}`, 'am-now-card');
 }
 
 function herCard(state, name) {
     const shown = state.her.shown;
     return card(`Что показала ${esc(name)}`, '', `
         ${shown ? `<div class="am-now-between">${esc(cap(shown))}</div>` : '<div class="am-now-feeling am-unknown">Пока неясно</div>'}
-        <div class="am-now-foot">Только то, что она показала словами, поступками или мыслями в тексте</div>`, 'am-now-card');
+        <div class="am-now-foot">Только по её словам, поступкам и мыслям в тексте — без догадок</div>`, 'am-now-card');
 }
 
 function openCard(state, names) {
