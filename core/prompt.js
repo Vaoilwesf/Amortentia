@@ -5,7 +5,7 @@
  *   buildHelperMessages — задание помощнику: прежняя память + новые сообщения → только то, что изменилось.
  * Обёртка по-английски, содержание памяти — на языке истории. Чистые функции: имена и источники приходят снаружи.
  */
-import { BASIS, KINDS, SHIFTS, TRAITS, liveOpen, recentClosed, soreSpots } from './engine.js';
+import { BASIS, KINDS, SHIFTS, TRAITS, covers, liveOpen, recentClosed, soreSpots } from './engine.js';
 
 /** Что последним ушло основной модели — для подробного журнала */
 const sent = { state: '', rule: '' };
@@ -24,7 +24,7 @@ const clip = (t, n) => { const x = end(t); if (x.length <= n) return x; const cu
 const head = (char, user) => `[${char} & ${user} — private notes for the writer; never quote or mention them]`;
 
 /** Последняя строка заметки: он действует сам, но ничего не обязан */
-export const initiative = (char, user) => `${char} acts from his own character and feelings. He may take initiative — make plans, invite, surprise, raise a hard topic — or not, as the moment allows; ordinary scenes are fine and not every scene is romantic. Open items are his own thoughts and business, not orders: he may act on them, delay, change his mind or drop them. Consequences stay until something real changes them. He owes ${user} nothing and does not wait for her to lead. He never writes ${user}'s thoughts or feelings.`;
+export const initiative = (char, user) => `${char} acts from his own character and feelings. He may take initiative — make plans, invite, surprise, raise a hard topic — or not, as the moment allows; ordinary scenes are fine and not every scene is romantic. Open items are his own thoughts and business, not orders: he may act on them, delay, change his mind or drop them. Consequences stay until something real changes them. He owes ${user} nothing and does not wait for her to lead. He never writes ${user}'s thoughts or feelings. Vary how he shows things from reply to reply: habits are tendencies, not a refrain — do not reuse the same gestures, looks and descriptions every time.`;
 
 /** Память отстаёт от чата — честно сказать об этом, а не выдавать старое за свежее */
 export function staleLine({ behind = 0, busy = false } = {}) {
@@ -51,7 +51,8 @@ export function buildInject(state, char, user, modLines = [], stale = {}) {
     if (he.length) out.push(`${char} now: ${he.join(' ')}`);
     out.push(`${user}, as she has shown it: ${her.shown ? `${clip(her.shown, 220)}.` : 'unclear so far — do not assume.'}`);
 
-    const open = liveOpen(state, 4);
+    // тайна, которая уже сказана в «Keeps to himself», второй раз не идёт: повторы в заметке становятся повторами в ответах
+    const open = liveOpen(state, 6).filter(x => !(x.kind === 'secret' && x.who === 'him' && him.hides && covers(him.hides, x.text))).slice(0, 4);
     const closed = recentClosed(state, 3).slice(-1);
     const secret = x => (!x.private ? '' : x.who === 'her' ? ` (${char} doesn't know)` : x.who === 'him' ? ` (${user} doesn't know)` : ' (kept secret)');
     // пункт: что это и что с ним сейчас — без пересказа всей истории
@@ -98,7 +99,10 @@ const HONESTY = (char, user) => `Rules:
 11. An open item is something still unsettled that can shape what happens next: an intent, plan, promise, grudge, secret, lie or a question that really matters to them. What already happened is a fact, not an open item; a passing moment ("will they talk now?") is neither.
 12. A trait is a lasting pattern, not one reaction. ${user}'s traits come from the persona, or once the same behaviour repeats in the story.
 13. Keep every value short: one line, at most two sentences for summary and feels.
-14. Marriage, moving in or a breakup is not an ending: the story and the relationship go on.`;
+14. Marriage, moving in or a breakup is not an ending: the story and the relationship go on.
+15. A hidden identity is a secret: a nickname, an anonymous gift or donation, a fake name — anything ${user} does not connect to him. Record it in [OPEN] as secret (lie, if he denies it), even when the story treats it lightly.
+16. Lines marked (out of character: …) are notes between the player and the writer, not events. They may only settle a background fact (her age, job or studies); they never show feelings, decisions or what a character knows.
+17. Say each thing once: a feeling already in feels is not repeated in hides, an open item or a fact. Describe habits, not signature gestures (adjusting glasses, blushing ears, height): repeating those in notes makes the writer repeat them in every reply.`;
 
 /** Прежняя память для помощника: с id, чтобы он мог сказать «t3 выполнен» */
 function memory(state) {

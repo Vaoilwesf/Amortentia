@@ -216,8 +216,8 @@ test('заметка для основной модели: по-английск
     const { buildInject } = await import('../core/prompt.js');
     let s = first(START);
     s = next(s, '[OPEN]\nbroken: t1 | не пришёл\n[/OPEN]');
-    const text = buildInject(s, 'Фома', 'Вера');
-    assert.ok(text.startsWith('[Фома & Вера — private notes'));
+    const text = buildInject(s, 'Глеб', 'Вера');
+    assert.ok(text.startsWith('[Глеб & Вера — private notes'));
     assert.ok(text.includes('Where things stand: Знакомы — Взаимный интерес.'));
     assert.ok(text.includes('intent: купить ей цветы (Вера doesn\'t know)'));
     assert.ok(text.includes('just settled, broken promise: прийти на её выставку в субботу — не пришёл'));
@@ -225,7 +225,7 @@ test('заметка для основной модели: по-английск
     assert.ok(text.includes('He owes Вера nothing'));
     assert.ok(!/\d/.test(text.replace(/[\u0400-\u04FF][^\n]*/g, '')), 'без чисел');
     s.her.shown = '';
-    assert.ok(buildInject(s, 'Фома', 'Вера').includes('Вера, as she has shown it: unclear so far'));
+    assert.ok(buildInject(s, 'Глеб', 'Вера').includes('Вера, as she has shown it: unclear so far'));
     assert.equal(buildInject(createState(), 'A', 'B'), '');
 });
 
@@ -247,17 +247,18 @@ test('задание помощнику: служебный текст по-ан
 test('журнал: ключи, ссылки, адреса, почта, пути, профили и имена вычищаются', async () => {
     const { scrub } = await import('../core/report.js');
     const dirty = [
-        'request to https://ru-api.rout.my/v1/chat/completions failed, reason: connect ETIMEDOUT 194.67.201.143:443',
+        'request to https://api.example-router.net/v1/chat/completions failed, reason: connect ETIMEDOUT 10.20.30.40:443',
         'Authorization: Bearer abc.DEF-123_xyz', 'api_key=sk-proj-AbCdEf1234567890XyZ', 'key AIzaSyA1234567890abcdefghijKLMNOP',
-        'профиль 51ac71c0-2115-4262-9431-7661f2cb4c66', 'token: "q9w8e7r6t5y4"', 'почта nina.real@gmail.com',
-        'C:\\Users\\Nastya\\SillyTavern', '/home/nastya/st', 'сервер api.rout.my и localhost:8000',
-        'Новый роут флеш 3.8 ответил', 'Дамир Басаев обнял Нину; Дамир сказал', 'модель google/gemini-3.8-flash',
+        'профиль 00000000-1111-4222-8333-444444444444', 'token: "q9w8e7r6t5y4"', 'почта someone.test@example.com',
+        'C:\\Users\\Someone\\SillyTavern', '/home/someone/st', 'сервер api.example-router.net и localhost:8000',
+        'Мой профиль 1 ответил', 'Иван Петров обнял Олю; Иван сказал', 'антисептиком и хакера — обычные слова', 'модель google/gemini-3.8-flash',
     ].join('\n');
-    const out = scrub(dirty, { names: [['Дамир Басаев', '{{char}}'], ['Дамир', '{{char}}'], ['Басаев', '{{char}}'], ['Нина', '{{user}}']], profiles: ['Новый роут флеш 3.8', 'Новый роут'] });
-    for (const bad of ['rout.my', '194.67', 'abc.DEF', 'sk-proj', 'AIza', '51ac71c0', 'q9w8e7', 'gmail', 'Nastya', 'nastya', 'localhost', 'Новый роут', 'Дамир', 'Басаев']) {
+    const out = scrub(dirty, { names: [['Иван Петров', '{{char}}'], ['Иван', '{{char}}'], ['Петров', '{{char}}'], ['Оля', '{{user}}']], profiles: ['Мой профиль 1', 'Мой профиль', 'септ', 'хак'] });
+    for (const bad of ['example-router', '10.20.30', 'abc.DEF', 'sk-proj', 'AIza', '00000000-1111', 'q9w8e7', 'someone.test', 'Someone', 'someone', 'localhost', 'Мой профиль', 'Иван', 'Петров']) {
         assert.ok(!out.includes(bad), `осталось: ${bad}\n${out}`);
     }
     assert.ok(out.includes('{{char}} обнял'));
+    assert.ok(out.includes('антисептиком и хакера'), 'короткое название профиля внутри слов не трогаем');
     assert.ok(out.includes('google/gemini-3.8-flash'), 'название модели не трогаем');
 });
 
@@ -311,7 +312,7 @@ const PSY_FIRST = [
     'conflict: на обвинения отвечает шуткой, потом замолкает | card | confirmed',
     'defenses: прячет обиду за юмором | card | confirmed',
     'triggers: упрёки, что работа ему важнее семьи | card | confirmed',
-    'emotion: new | любовь | Даша | двадцать лет брака | active | shown | unknown',
+    'emotion: new | любовь | Вера | двадцать лет брака | active | shown | unknown',
 ];
 async function psyStart() {
     const psy = (await import('../modules/psychology/index.js')).default;
@@ -336,18 +337,18 @@ test('психология: тип привязанности может быт�
 
 test('ТЗ 1 · любовь + злость: злость добавляется рядом, любовь не исчезает', async () => {
     const { psy, s, mod } = await psyStart();
-    step(psy, s, mod, ['emotion: new | злость | Даша | обвинила его в равнодушии | arising | shown | если она признает, что он старался']);
+    step(psy, s, mod, ['emotion: new | злость | Вера | обвинила его в равнодушии | arising | shown | если она признает, что он старался']);
     assert.deepEqual(mod.emotions.map(e => e.name), ['любовь', 'злость']);
     const text = psy.inject({ state: s, mod });
-    assert.ok(text.includes('злость toward Даша — обвинила его в равнодушии (just arisen)'));
-    assert.ok(text.includes('любовь toward Даша') && text.includes('These coexist.'));
+    assert.ok(text.includes('злость toward Вера — обвинила его в равнодушии (just arisen)'));
+    assert.ok(text.includes('любовь toward Вера') && text.includes('These coexist.'));
 });
 
 test('ТЗ 2 и 9 · секрет без вины, знания: тайна — пункт ядра, психология хранит только «не установлено»', async () => {
     const { psy, s, mod } = await psyStart();
-    step(psy, s, mod, ['unknown: его вина в истории с Алёной не установлена', 'unknown: Даша не знает всей истории с Алёной']);
+    step(psy, s, mod, ['unknown: его вина в истории с бывшей не установлена', 'unknown: Вера не знает всей истории с бывшей']);
     assert.equal(mod.emotions.length, 1, 'тайна не родила вину или тревогу');
-    assert.ok(psy.inject({ state: s, mod }).includes('Not established / he does not know: его вина в истории с Алёной не установлена'));
+    assert.ok(psy.inject({ state: s, mod }).includes('Not established / he does not know: его вина в истории с бывшей не установлена'));
     assert.ok(psy.ask({ first: false, mod }).includes('a secret is not guilt'));
     assert.ok(psy.ask({ first: false, mod }).includes('Facts the reader knows but {{char}} does not cannot drive his choices'));
     step(psy, s, mod, ['unknown: none']);
@@ -367,15 +368,15 @@ test('ТЗ 3 · усталость без вспышки: нагрузка — �
 
 test('ТЗ 4 · извинение без мгновенного сброса: фаза меняется по содержанию, причина не теряется', async () => {
     const { psy, s, mod } = await psyStart();
-    step(psy, s, mod, ['emotion: new | обида | Даша | упрёк в равнодушии | active | shown | признание, что упрёк был несправедлив']);
-    const notes = step(psy, s, mod, ['emotion: e2 | обида | Даша | | easing | shown | ']);
+    step(psy, s, mod, ['emotion: new | обида | Вера | упрёк в равнодушии | active | shown | признание, что упрёк был несправедлив']);
+    const notes = step(psy, s, mod, ['emotion: e2 | обида | Вера | | easing | shown | ']);
     const hurt = mod.emotions.find(e => e.id === 'e2');
     assert.equal(hurt.phase, 'easing');
     assert.equal(hurt.cause, 'упрёк в равнодушии', 'пустая причина в ответе не стирает прежнюю');
     assert.equal(hurt.change, 'признание, что упрёк был несправедлив');
-    assert.ok(notes.some(n => n.text === 'Обида: ослабевает (Даша)'));
+    assert.ok(notes.some(n => n.text === 'Обида: ослабевает (Вера)'));
     // и обратно — фазы не обязаны идти по порядку
-    step(psy, s, mod, ['emotion: e2 | обида | Даша | она повторила упрёк | arising | shown | ']);
+    step(psy, s, mod, ['emotion: e2 | обида | Вера | она повторила упрёк | arising | shown | ']);
     assert.equal(mod.emotions.find(e => e.id === 'e2').phase, 'arising');
     assert.ok(psy.ask({ first: false, mod }).includes('An apology changes things by its content; it does not reset the conflict.'));
 });
@@ -412,7 +413,7 @@ test('ТЗ 8 · тихая сцена: «same» ничего не меняет �
 
 test('ТЗ 10 · время: ночь без событий не лечит — фазы двигает только ответ помощника', async () => {
     const { psy, s, mod } = await psyStart();
-    step(psy, s, mod, ['emotion: new | обида | Даша | упрёк | active | shown | ']);
+    step(psy, s, mod, ['emotion: new | обида | Вера | упрёк | active | shown | ']);
     s.turn += 5;                                            // прошли чтения без строк о ней
     psy.apply({ state: s, mod, first: false, lines: [] });
     assert.equal(mod.emotions.find(e => e.name === 'обида').phase, 'active');
@@ -459,8 +460,8 @@ test('ТЗ 11 и 12 · ручная правка закреплена в чат�
 test('ТЗ 14 · отключение: без модуля в заметке нет психологии, память отношений на месте', async () => {
     const { buildInject } = await import('../core/prompt.js');
     const { psy, s, mod } = await psyStart();
-    const withPsy = buildInject(s, 'Фома', 'Даша', [psy.inject({ state: s, mod })]);
-    const without = buildInject(s, 'Фома', 'Даша', []);
+    const withPsy = buildInject(s, 'Глеб', 'Вера', [psy.inject({ state: s, mod })]);
+    const without = buildInject(s, 'Глеб', 'Вера', []);
     assert.ok(withPsy.includes('Psychological continuity'));
     assert.ok(!without.includes('Psychological continuity') && without.includes('Where things stand: Знакомы'));
 });
@@ -483,7 +484,7 @@ test('рамки непрерывности вместо сценария: за�
     const notes = step(psy, s, mod, [
         'continuity: обида не снята — не играть ссору решённой',
         'continuity: про отгул он ещё ничего не решил',
-        'effect: Фома всё ещё задет упрёком, хотя хочет помириться | упрёк не обсудили',
+        'effect: Глеб всё ещё задет упрёком, хотя хочет помириться | упрёк не обсудили',
     ]);
     assert.equal(notes[0].type, 'effect');
     assert.equal(notes[0].why, 'упрёк не обсудили');
@@ -497,11 +498,11 @@ test('старое состояние психологии (стадии, одн
     const { normalize } = await import('../modules/psychology/index.js');
     const mod = normalize({
         portrait: { attach: { style: 'fearful', how: 'тянется и ждёт её решения', basis: 'seen' }, conflict: { text: 'резко защищается', basis: 'guess' } },
-        emotions: [{ id: 'e1', name: 'обида', about: 'на Нину', stage: 'fading', helps: 'признание' }],
+        emotions: [{ id: 'e1', name: 'обида', about: 'на Веру', stage: 'fading', helps: 'признание' }],
         trust: { stage: 'rebuilding', why: 'после извинения' }, load: { level: 'heavy', what: 'бессонная ночь' },
-        behave: [{ do: 'молчит', why: 'устал' }], helps: 'тишина', weighs: 'Азамат', seq: 1,
+        behave: [{ do: 'молчит', why: 'устал' }], helps: 'тишина', weighs: 'брат', seq: 1,
     });
-    assert.deepEqual(mod.emotions[0], { id: 'e1', name: 'обида', at: 'на Нину', cause: '', phase: 'easing', basis: 'shown', change: 'признание', since: undefined, touched: undefined });
+    assert.deepEqual(mod.emotions[0], { id: 'e1', name: 'обида', at: 'на Веру', cause: '', phase: 'easing', basis: 'shown', change: 'признание', since: undefined, touched: undefined });
     assert.deepEqual(mod.trust, [{ topic: 'в целом', text: 'восстанавливается — после извинения', basis: 'inferred' }]);
     assert.deepEqual(mod.load, { text: 'бессонная ночь', basis: 'seen' });
     assert.equal(mod.portrait.conflict.basis, 'inference');
@@ -570,3 +571,61 @@ test('время сюжета из Альманаха: словами, без т
     assert.ok(timeNote(null, null).includes('not tracked'));
     assert.ok(timeNote(29000000, 29000000 - 600).includes('Since the previous reading: most of a day'));
 });
+
+// #region Думающая модель: подписи внутри значений, перепутанный порядок, OOC-комментаторы
+
+test('психология: «toward:», «cause:», «against:» внутри значений убираются, фаза находится по слову', async () => {
+    const { psy, s, mod } = await psyStart();
+    step(psy, s, mod, [
+        'emotion: new | влечение к ней | toward: toward: её близость, запах | cause: cause: она ест с его ложки | active | shown | would change: её холодность остудила бы',
+        'emotion: new | вина | его ставят ей в пример | active | arising | inferred',
+        'motive: new | близость с ней | against: страх быть навязчивым | none',
+    ]);
+    const [, attraction, guilt] = mod.emotions;
+    assert.equal(attraction.at, 'её близость, запах');
+    assert.equal(attraction.cause, 'она ест с его ложки');
+    assert.equal(attraction.change, 'её холодность остудила бы');
+    assert.equal(guilt.phase, 'active', 'первое слово фазы — фаза');
+    assert.equal(guilt.cause, '', 'слово «arising» не стало причиной');
+    assert.equal(mod.motives[0].against, 'страх быть навязчивым');
+    const text = psy.inject({ state: s, mod });
+    assert.ok(!/toward: |cause: |against: /.test(text));
+    // память для помощника — без подписей, в порядке ответа
+    assert.ok(psy.ask({ first: false, mod }).includes('emotion: e2 | влечение к ней | её близость, запах | она ест с его ложки | active | shown | её холодность остудила бы'));
+});
+
+test('психология: испорченное старое состояние чистится при чтении', async () => {
+    const { normalize } = await import('../modules/psychology/index.js');
+    const mod = normalize({ emotions: [{ id: 'e1', name: 'вина', at: 'toward: его ставят ей в пример', cause: 'active', phase: 'arising', basis: 'inferred' }], motives: [{ id: 'm1', want: 'близость', against: 'against: страх' }] });
+    assert.equal(mod.emotions[0].at, 'его ставят ей в пример');
+    assert.equal(mod.emotions[0].cause, '');
+    assert.equal(mod.motives[0].against, 'страх');
+});
+
+test('история для помощника: зрители-комментаторы выброшены, обычный OOC помечен', async () => {
+    const { storyText } = await import('../core/side.js');
+    const t = storyText('Он поставил тарелку.\n[OOC|Nina|tease|Ой, девочки: футболочка!]\n[OOC: По лору ей 20 лет.\n1. Студентка]\nООС: окей, я учусь на геймдизайне\n[OOC|normal|СНЯТО!]');
+    assert.ok(!/Nina|девочки|СНЯТО/.test(t));
+    assert.ok(t.includes('(out of character: По лору ей 20 лет.'));
+    assert.ok(t.includes('(out of character: окей, я учусь на геймдизайне)'));
+    assert.ok(t.startsWith('Он поставил тарелку.'));
+});
+
+test('правила помощника: доверие — его к ней, тайный ник — тайна, без фирменных жестов', async () => {
+    const { buildHelperMessages } = await import('../core/prompt.js');
+    const psy = (await import('../modules/psychology/index.js')).default;
+    const msgs = buildHelperMessages({ state: first(START), first: false, sources: { story: '' }, char: 'Марк', user: 'Лиза' });
+    const task = msgs[1].content;
+    assert.ok(task.includes('A hidden identity is a secret') && task.includes('anything Лиза does not connect to him'));
+    assert.ok(task.includes('(out of character: …) are notes between the player and the writer, not events'));
+    assert.ok(task.includes('not signature gestures'));
+    assert.ok(psy.ask({ first: false, mod: psy.init() }).includes('Trust is how far HE trusts HER'));
+});
+
+test('журнал отладки не записывает список установленных расширений', async () => {
+    const fs = await import('node:fs');
+    const src = fs.readFileSync(new URL('../core/report.js', import.meta.url), 'utf8');
+    assert.ok(!/extensionNames|disabledExtensions|manifest\.json/.test(src));
+});
+
+// #endregion

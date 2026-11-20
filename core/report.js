@@ -1,6 +1,6 @@
 /*
  * «У меня проблема!» — файл для разработчика (как в Hearthtide): версии, браузер и экран, настройки, модели,
- * другие включённые расширения, как прошли чтения помощника, ошибки и записи расширения.
+ * сколько чужих вставок в промпте (без названий: какие расширения стоят — личное), как прошли чтения, ошибки и записи.
  * Обычный журнал: НЕТ переписки, карточки, персоны, лорбука, текста ответов помощника (только их устройство),
  * ключей и токенов, ссылок и адресов, названий профилей.
  * Подробный (галочка «Подробно»): плюс история чата, три последних запроса к помощнику и его ответы целиком,
@@ -33,6 +33,7 @@ export function scrub(text, { names = [], profiles = [] } = {}) {
     s = s.replace(/\b(?:sk|rk|pk|ak|xai|gsk|hf)[-_][A-Za-z0-9_-]{10,}/g, '[скрыто]');
     s = s.replace(/\bAIza[A-Za-z0-9_-]{20,}/g, '[скрыто]');
     s = s.replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[скрыто]');
+    s = s.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[id]');   // id профилей и чатов
     // ссылки, почта, адреса, пути
     s = s.replace(/\b(?:https?|wss?|ftp):\/\/[^\s"'<>)\]]+/gi, '[ссылка]');
     s = s.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[почта]');
@@ -42,9 +43,12 @@ export function scrub(text, { names = [], profiles = [] } = {}) {
     s = s.replace(/[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\\\s]+/gi, '[путь]');
     s = s.replace(/\/(?:home|Users)\/[^/\s]+/g, '[путь]');
     // названия профилей и имена — длинные первыми
-    for (const p of [...profiles].filter(Boolean).sort((a, b) => b.length - a.length)) s = s.replace(new RegExp(esc(p), 'gi'), '[профиль]');
+    // только целым словом: короткое название профиля внутри слов ролевой («антисептиком») не трогаем
+    for (const p of [...profiles].filter(x => x && x.trim().length >= 2).sort((a, b) => b.length - a.length)) {
+        s = s.replace(new RegExp(`(?<![\\p{L}\\d])${esc(p.trim())}(?![\\p{L}\\d])`, 'giu'), '[профиль]');
+    }
     for (const [name, to] of [...names].filter(([n]) => n && n.length >= 2).sort((a, b) => b[0].length - a[0].length)) {
-        // русские имена — и в падежах: «Нина» → «Нины», «Нине», «Ниной»
+        // русские имена — и в падежах: «Вера» → «Веры», «Вере», «Верой»
         const cyr = /[а-яё]$/i.test(name) && name.length >= 4;
         const body = cyr ? `${esc(name.slice(0, -1))}\\p{L}{0,3}` : esc(name);
         s = s.replace(new RegExp(`(?<![\\p{L}\\d])${body}(?![\\p{L}\\d])`, 'giu'), to);
@@ -74,21 +78,24 @@ function profileInfo(id) {
     return p ? `${p.model || 'модель не указана'} · api ${p.api || '—'}` : null;
 }
 
+/** Браузер и система одной строкой, без полной строки User-Agent (в ней лишние подробности об устройстве) */
+function browserName() {
+    const ua = navigator.userAgent || '';
+    const b = ua.match(/Edg\/(\d+)/) ? `Edge ${RegExp.$1}` : ua.match(/OPR\/(\d+)/) ? `Opera ${RegExp.$1}` : ua.match(/Firefox\/(\d+)/) ? `Firefox ${RegExp.$1}` : ua.match(/Chrome\/(\d+)/) ? `Chrome ${RegExp.$1}` : ua.match(/Version\/(\d+).*Safari/) ? `Safari ${RegExp.$1}` : 'другой';
+    const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : 'другая';
+    return `${b} · ${os}`;
+}
+
 async function stVersion() {
     try { const r = await fetch('/version'); const j = await r.json(); return j.pkgVersion || j.agent || '—'; } catch (e) { return '—'; }
 }
 
-/** Другие включённые сторонние расширения — по названию из их manifest.json (конфликты видно сразу) */
-async function otherExtensions() {
+/** Сколько чужих непустых вставок (setExtensionPrompt) сейчас идёт в промпт — без названий */
+function injectors(c) {
     try {
-        const ext = await import('../../../../extensions.js');
-        const off = new Set(ext.extension_settings?.disabledExtensions || []);
-        const list = (ext.extensionNames || []).filter(n => n.startsWith('third-party/') && !off.has(n) && !/\/Amortentia$/i.test(n));
-        const named = await Promise.all(list.map(async n => {
-            try { const m = await (await fetch(`/scripts/extensions/${n}/manifest.json`)).json(); return `${m.display_name || n.slice(12)}${m.version ? ` ${m.version}` : ''}`; } catch (e) { return n.slice(12); }
-        }));
-        return named.sort((a, b) => a.localeCompare(b));
-    } catch (e) { return null; }
+        const all = c.extensionPrompts || {};
+        return Object.entries(all).filter(([k, v]) => !k.startsWith(`${ID}_`) && String(v?.value ?? '').trim()).length;
+    } catch (e) { return '?'; }
 }
 
 const cutText = (t, n) => { const x = String(t ?? '').trim(); return x.length > n ? `${x.slice(0, n)} …(ещё ${x.length - n} симв.)` : x; };
@@ -123,7 +130,7 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
         `Создан: ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
         `Версия расширения: ${VERSION} · SillyTavern: ${await stVersion()}`,
         `Журнал: ${detail ? 'ПОДРОБНЫЙ — с историей чата и запросами к помощнику целиком' : 'обычный — без переписки, карточки, персоны и текста ответов помощника'}. Ключи, ссылки, адреса и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.`,
-        `Браузер: ${navigator.userAgent}`,
+        `Браузер: ${browserName()}`,
         `Экран: ${innerWidth}×${innerHeight}, масштаб ${devicePixelRatio || 1}${matchMedia?.('(pointer: coarse)').matches ? ', сенсорный' : ''} · вид окна: ${s.look === 'theme' ? 'тема таверны' : 'Smoked Glass'}`,
         '');
 
@@ -134,8 +141,8 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
         `основная модель чата: ${profileInfo(cm?.selectedProfile) || 'без профиля'} · mainApi ${c.mainApi || '—'}`,
         '');
 
-    const others = await otherExtensions();
-    add('[Другие включённые расширения]', others ? (others.join(', ') || 'нет') : 'не удалось узнать', '');
+    // какие расширения стоят у человека — личное, в журнал не идёт; только сколько чужих вставок в промпте
+    add('[Другие вставки в промпт]', `кроме Амортенции в промпт основной модели сейчас пишут вставок: ${injectors(c)} (чьи — не записывается)`, '');
 
     const chat = c.chat || [];
     const last = lastBotIndex();
@@ -169,7 +176,7 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
     const reads = readHistory();
     if (!reads.length) add('с перезагрузки страницы чтений не было');
     for (const r of reads) {
-        add(`${r.time} · ответ #${r.index} · ${r.first ? 'первое' : `ответов ${r.span}`}${r.full ? ' · карточка целиком' : ''} · скрытых строк ${r.notes} · ${r.model}${r.ms != null ? ` · ${(r.ms / 1000).toFixed(1)} с` : ''}${r.len != null ? ` · ответ ${r.len} симв.` : ''} · ${r.ok ? 'ок' : `ошибка: ${r.error}`}`);
+        add(`${r.time} · ответ #${r.index} · ${r.first ? 'первое' : `ответов ${r.span}`}${r.full ? ' · карточка целиком' : ''} · скрытых строк ${r.notes} · ${r.model}${r.ms != null ? ` · ${(r.ms / 1000).toFixed(1)} с` : ''}${r.len != null ? ` · ответ ${r.len} симв.` : ''} · ${r.ok ? 'ок' : r.error ? `ошибка: ${r.error}` : r.ms == null ? 'идёт — журнал снят во время чтения' : 'не записано'}`);
         if (r.shape) add(`    ${r.shape}`);
     }
     add('');
@@ -223,7 +230,7 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
         for (const e of ex) {
             add(`── ${e.time} · ответ #${e.index} · ${e.model}${e.error ? ` · ошибка: ${e.error}` : ''}`);
             for (const m of e.messages || []) add(`  <${m.role}>`, indent(cutText(m.content, 30000)));
-            add('  <ответ помощника>', e.text != null ? indent(cutText(e.text, 8000)) : '    — не пришёл —', '');
+            add('  <ответ помощника>', e.text != null ? indent(cutText(e.text, 8000)) : e.error ? '    — не пришёл —' : '    — ещё идёт: журнал снят во время чтения —', '');
         }
 
         add('[История чата — последние 30 сообщений]');

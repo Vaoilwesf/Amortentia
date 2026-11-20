@@ -56,7 +56,14 @@ const MAX = { emotions: 6, past: 8, trust: 4, motives: 4, unknown: 4, continuity
 
 // #region Мелочи
 
-const pieces = v => String(v).split('|').map(x => x.trim());
+/** Подписи, которые модели вставляют внутрь значений («toward: …», «cause: …»), — не часть текста */
+const LABEL = /^(?:toward|towards|at|about|object|cause|because|reason|phase|stage|basis|would change|change|helps|against|wants?|needs?|open|item)\s*:\s*/i;
+export const unlabel = v => { let x = String(v ?? '').trim(); for (let i = 0; i < 3 && LABEL.test(x); i++) x = x.replace(LABEL, '').trim(); return x; };
+const pieces = v => String(v).split('|').map(x => unlabel(x));
+/** Фаза словом в любом месте строки; старые слова 0.5 тоже понимаем */
+const PHASE_WORD = { arising: 'arising', active: 'active', easing: 'easing', resolved: 'resolved', flared: 'arising', fresh: 'active', fading: 'easing', gone: 'resolved' };
+const phaseOf = v => PHASE_WORD[String(v || '').trim().toLowerCase().replace(/[^a-z]/g, '')] || null;
+const basisOf = v => (/^(shown|inferred)$/i.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : null);
 const keep = v => !v || /^(same|unchanged|без изменений|прежнее|-|—|–)$/i.test(String(v).trim());
 const word = (v, dict) => { const k = String(v || '').toLowerCase().match(/[a-z]+/)?.[0]; return k && dict[k] ? k : null; };
 const short = (t, n = 240) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
@@ -74,7 +81,7 @@ export function normalize(m) {
     const mod = { ...init(), ...(m || {}) };
     const OLD_STAGE = { flared: 'arising', fresh: 'active', easing: 'easing', fading: 'easing' };
     mod.emotions = (mod.emotions || []).map(e => ({
-        id: e.id, name: e.name, at: e.at ?? e.about ?? '', cause: e.cause ?? '',
+        id: e.id, name: unlabel(e.name), at: unlabel(e.at ?? e.about ?? ''), cause: phaseOf(e.cause) || basisOf(e.cause) ? '' : unlabel(e.cause ?? ''),
         phase: PHASE[e.phase] ? e.phase : OLD_STAGE[e.stage] || 'active', basis: e.basis || 'shown',
         change: e.change ?? e.helps ?? '', since: e.since, touched: e.touched,
     }));
@@ -88,6 +95,7 @@ export function normalize(m) {
     delete mod.behave; delete mod.helps; delete mod.weighs;
     for (const k of ['past', 'motives', 'unknown', 'continuity']) if (!Array.isArray(mod[k])) mod[k] = [];
     mod.trust = (mod.trust || []).map(t => ({ ...t, topic: topicOf(t.topic) }));
+    mod.motives = mod.motives.map(m => ({ ...m, want: unlabel(m.want), against: unlabel(m.against) }));
     mod.doubts ??= {};
     return mod;
 }
@@ -121,25 +129,27 @@ function memoryLines(mod, pins) {
         const text = k === 'attach' ? `${p.style || 'unknown'} | ${p.how || ''}` : p.text;
         L.push(`${k}: ${text} | ${p.basis} | ${p.sure}${p.pinned ? ' | SET BY THE PLAYER — never change it' : ''}`);
     }
-    for (const e of mod.emotions) L.push(`${e.id} | ${e.name} | toward: ${e.at || '—'} | cause: ${e.cause || '—'} | ${e.phase} | ${e.basis}${e.change ? ` | would change: ${e.change}` : ''}`);
+    // в том же порядке полей, что и в ответе, без подписей: подписи модели копируют внутрь значений
+    for (const e of mod.emotions) L.push(`emotion: ${e.id} | ${e.name} | ${e.at || 'unknown'} | ${e.cause || 'unknown'} | ${e.phase} | ${e.basis} | ${e.change || 'unknown'}`);
     for (const t of mod.trust) L.push(`trust: ${t.topic} | ${t.text} | ${t.basis}`);
     if (mod.load) L.push(`load: ${mod.load.text} | ${mod.load.basis}`);
-    for (const m of mod.motives) L.push(`${m.id} | wants: ${m.want}${m.against ? ` | against: ${m.against}` : ''}${m.open ? ` | ${m.open}` : ''}`);
+    for (const m of mod.motives) L.push(`motive: ${m.id} | ${m.want} | ${m.against || 'none'} | ${m.open || 'none'}`);
     for (const u of mod.unknown) L.push(`unknown: ${u}`);
     for (const c of mod.continuity) L.push(`continuity: ${c}`);
     return L.length ? L.join('\n') : 'empty';
 }
 
 export const RULES = `Psychology of {{char}}: grounded, individual, no scripts.
-- Describe this particular man; do not squeeze him into a type. No diagnoses; never attribute trauma or disorders from indirect signs.
+- Describe this particular man; do not squeeze him into a type. Portrait lines are habits and patterns, not signature gestures (glasses, blushing, height): gestures in notes get repeated in every reply. No diagnoses; never attribute trauma or disorders from indirect signs.
 - Attachment only with enough evidence, as a tendency (tentative unless repeatedly seen); "unknown" is a fine answer. The same man may be open with {{user}}, closed with his mother and hard at work: contexts are normal.
 - Keep apart, unless the story itself links them: a secret is not guilt; jealousy is not control; wanting an explanation is not distrust; humour is not proof of avoiding closeness; tiredness is not irritability. Facts the reader knows but {{char}} does not cannot drive his choices; his mistaken belief is recorded as his belief.
 - Several feelings at once, even contradictory (loves her, is angry with her, wants to make peace, is not ready to talk). Each has an object, a cause that keeps it going and a phase: arising, active, easing, resolved — in any order: anger can flare again, hurt can outlast an apology, peace can come without forgetting. Phases move by what happens in the story (talk, act, new information, a repeat, a real resolution); time alone does not heal. An apology changes things by its content; it does not reset the conflict.
 - Load: only confirmed circumstances (sleep, pain, illness, work, a child, chores, or good things that restore him). It changes what is easy for him, not one fixed reaction; he may hold himself together.
-- Trust in words and, if needed, by topic (honesty, promises, fidelity, decisions). No ladder: a small lie need not ruin it, a betrayal may change it at once; an apology does not guarantee repair.
+- Trust is how far HE trusts HER, in words and, if needed, by topic (her honesty, her promises, fidelity, decisions). His own secrets are not his trust: they go to hides or [OPEN]. No ladder: a small lie need not ruin it, a betrayal may change it at once; an apology does not guarantee repair. No reason to doubt her yet — leave trust out.
 - A refusal of an act is not a refusal of the person (no hug because she is tired is not rejection).
 - Motives: what he needs or wants (a lasting pull) and what pulls against it. A motive is not a plan. Only a decision made in the story is a plan, and it belongs to [OPEN]; link it here by t#.
-- Continuity: 1-3 short constraints for the next reply, as context: what must not be reset or treated as done, what is not established. Never prescribe lines, gestures or actions.
+- Continuity: 1-3 short constraints for the next reply, as context: what must not be reset or treated as done, what is not established. Never prescribe lines, gestures or actions, and do not restate the feelings already listed.
+- Each field once, in its own place: keys like toward:, cause: are not part of the text; a feeling in emotion is not repeated in motive or continuity.
 - A quiet, ordinary or happy scene is normal: do not invent drama, jealousy, plans or feelings to fill lines.
 - Never write {{user}}'s thoughts, feelings or decisions; use only what {{char}} could see, hear or know.`;
 
@@ -221,8 +231,12 @@ export function apply({ state, mod: m, lines, first, pins = {} }) {
         if (k === 'emotion') {
             const id = idIn(p[0], 'e');
             const rest = id || /^new$/i.test(p[0]) ? p.slice(1) : p;
-            const [name, at, cause, phaseWord, basisWord, change] = rest;
-            const phase = String(phaseWord || '').toLowerCase().match(/arising|active|easing|resolved/)?.[0] || null;
+            // фаза и основание узнаются по слову где угодно; остальное по порядку: чувство, к кому, причина, что изменило бы.
+            // Модели путают порядок и пропускают поля — слово «active» не должно оказаться причиной
+            const phase = rest.map(phaseOf).find(Boolean) || null;
+            const basisWord = rest.find(basisOf) || '';
+            const plain = rest.filter(x => !phaseOf(x) && !basisOf(x));
+            const [name, at, cause, change] = [plain[0], plain[1], plain[2], plain.slice(3).join(' | ')];
             let item = id ? m.emotions.find(e => e.id === id) : m.emotions.find(e => similar(`${e.name} ${e.at}`, `${name} ${at}`));
             if (phase === 'resolved') {
                 if (item) {
@@ -344,7 +358,7 @@ export function inject({ state, mod: m, pins = {} }) {
     const order = { arising: 0, active: 1, easing: 2 };
     const now = [...mod.emotions].sort((x, y) => (order[x.phase] ?? 3) - (order[y.phase] ?? 3) || (y.touched || 0) - (x.touched || 0)).slice(0, 3);
     if (now.length) {
-        // «на Нину», «из-за ревизии» — уже с предлогом; «Даша» — без него
+        // «на неё», «из-за ревизии» — уже с предлогом; «Вера» — без него
         const toward = at => (/^(на|к|ко|за|из-за|о|об|от|с|со|перед|по|для|в|во|у|при)\s/i.test(at) ? ` ${end(at)}` : ` toward ${end(at)}`);
         out.push(`Current: ${now.map(e => `${e.name}${e.at ? toward(e.at) : ''}${e.cause ? ` — ${end(e.cause)}` : ''} (${PHASE[e.phase].en}${e.basis === 'inferred' ? ', inferred' : ''})`).join('; ')}.${now.length > 1 ? ' These coexist.' : ''}`);
     }

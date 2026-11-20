@@ -250,7 +250,7 @@ export function helpHtml(size, detail, status = '') {
     const empty = !size.notes && !size.reads;
     return `<div class="am-help">
         <section class="am-card"><div class="am-help-title">Журнал отладки</div>
-            <div class="am-help-text">Файл для разработчика: версии, настройки, модели, другие включённые расширения, ход чтений и ошибки. Ключи, ссылки и названия профилей из него удаляются, имена заменяются на {{char}} и {{user}}.</div>
+            <div class="am-help-text">Файл для разработчика: версии, настройки, модели, ход чтений и ошибки. Список ваших расширений в него не попадает. Ключи, ссылки и названия профилей из него удаляются, имена заменяются на {{char}} и {{user}}.</div>
             <label class="am-opt">
                 <input type="checkbox" data-am-detail${detail ? ' checked' : ''}>
                 <span class="am-box" aria-hidden="true">${icon('fa-check')}</span>

@@ -246,14 +246,19 @@ function onMessageEdited(index) {
 }
 
 /** Чат открыли или перезагрузили (другие расширения перезагружают его, вставляя конспекты): прерванное чтение — догнать */
+let chatSeen = null;
 function onChatChanged() {
-    if (isActive()) log.event(`открыт чат: ${shortName(ctx().name2)}`, 'событие');
-    onChanged();
+    const id = ctx().getCurrentChatId?.() ?? null;
+    // тот же чат перезагрузили (Mnema вставила конспект и т. п.): идущее чтение не обрываем — оно сверит текст само
+    const reload = id != null && id === chatSeen;
+    chatSeen = id;
+    if (isActive()) log.event(reload ? 'чат перезагружен (другим расширением или вручную)' : `открыт чат: ${shortName(ctx().name2)}`, 'событие');
+    onChanged({ keepReading: reload });
     setTimeout(catchUpRead, 1500);
 }
 
-function onChanged() {
-    stopReading();
+function onChanged({ keepReading = false } = {}) {
+    if (!keepReading) stopReading();
     genState = null;
     if (generating) { generating = false; holdBlock(false); }
     inject();

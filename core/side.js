@@ -91,6 +91,20 @@ function askDirect(messages, maxTokens, signal) {
 
 const clean = t => String(t || '').replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 const cut = (t, n) => { const s = clean(t); return s.length > n ? `${s.slice(0, n)}…` : s; };
+/**
+ * Не история: реплики «зрителей-комментаторов» [OOC|Имя|настроение|…] выбрасываем целиком — это шум и чужие имена;
+ * обычный OOC ([OOC: …], строка «OOC:»/«ООС:») оставляем, но помечаем: там бывают факты фона (кем она учится),
+ * но не события и не чувства.
+ */
+export function storyText(t) {
+    return String(t || '')
+        .replace(/\[(?:OOC|ООС)\s*\|[^\]]*\]/gi, ' ')
+        .replace(/\[(?:OOC|ООС)\s*:\s*([^\]]*)\]/gi, (_, x) => `(out of character: ${x.trim()})`)
+        .replace(/^[ \t]*(?:OOC|ООС)\s*:\s*(.+)$/gim, (_, x) => `(out of character: ${x.trim()})`)
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
 /** Длинная карточка: начало и конец, без середины — в конце часто недостатки и особенности */
 const cutMiddle = (t, n) => {
     const s = clean(t);
@@ -128,7 +142,7 @@ export async function gatherSources(upTo, depth = 10, newFrom = null, { full = t
     // скрытые (/hide) — только если они новые: старые расширения памяти прячут, а новое помощник должен видеть целиком
     const isNew = i => newFrom != null && i > newFrom;
     const narr = m => m.extra?.type === 'narrator';      // конспекты других расширений, /sys — контекст, но не события
-    const msgs = c.chat.slice(0, upTo + 1).map((m, i) => (m && m.mes && (!m.is_system || isNew(i)) ? { ...m, i } : null)).filter(Boolean).slice(-depth);
+    const msgs = c.chat.slice(0, upTo + 1).map((m, i) => (m && m.mes && (!m.is_system || isNew(i)) ? { ...m, i, mes: storyText(m.mes) } : null)).filter(m => m && m.mes).slice(-depth);
     const parts = [];
     let total = 0;
     for (let k = msgs.length - 1; k >= 0; k--) {

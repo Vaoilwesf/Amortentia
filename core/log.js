@@ -1,6 +1,6 @@
 /*
  * Журнал Амортенции: всё, что расширение делает, в одном месте — с раскрывающимися подробностями и выгрузкой.
- * Устроен как журнал Stork (Даша): записи с уровнем, источником, строкой и подробностями; свои строки в консоли
+ * Устроен как журнал Stork: записи с уровнем, источником, строкой и подробностями; свои строки в консоли
  * и ошибки из файлов расширения перехватываются; список в окне — свежее сверху.
  * Консоль браузера для этого плохо годится: её мало кто открывает, чужие расширения пишут туда же,
  * а после перезагрузки она пустая.
@@ -13,6 +13,35 @@ const PREFIX = '[Amortentia]';
 const entries = [];
 const listeners = new Set();
 let installed = false;
+
+/*
+ * Журнал переживает перезагрузку страницы: последние записи лежат в этом браузере (localStorage).
+ * Иначе после перезагрузки не видно, почему чтение было пропущено или прервано.
+ * Подробности в хранилище короче, чем в памяти: целые запросы к помощнику туда не кладём.
+ */
+const STORE = 'amortentia.log';
+const KEEP = 250;
+const KEEP_DATA = 3000;
+function restore() {
+    try {
+        const old = JSON.parse(localStorage.getItem(STORE) || '[]');
+        if (!Array.isArray(old) || !old.length) return;
+        entries.push(...old.filter(e => e && e.at && e.text));
+        entries.push({ at: Date.now(), level: 'info', source: 'журнал', text: '— страница перезагружена: выше записи до перезагрузки —' });
+    } catch { /* хранилище недоступно или испорчено — начинаем с пустого */ }
+}
+let saveTimer = null;
+function persist() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+        try {
+            const keep = entries.slice(-KEEP).map(e => (e.data && e.data.length > KEEP_DATA ? { ...e, data: `${e.data.slice(0, KEEP_DATA)}\n… (полностью — только до перезагрузки)` } : e));
+            localStorage.setItem(STORE, JSON.stringify(keep));
+        } catch { /* нет места или хранилище закрыто — журнал в памяти всё равно работает */ }
+    }, 1000);
+    saveTimer?.unref?.();
+}
+restore();
 
 const stringify = value => {
     if (value instanceof Error) {
@@ -29,6 +58,7 @@ export const onLog = listener => { listeners.add(listener); return () => listene
 
 let pending = false;
 function emit() {
+    persist();
     // пачка записей подряд — одна перерисовка
     if (pending) return;
     pending = true;
@@ -70,6 +100,7 @@ export const log = {
 
 export function clearLog() {
     entries.length = 0;
+    try { localStorage.removeItem(STORE); } catch { /* ничего страшного */ }
     emit();
 }
 

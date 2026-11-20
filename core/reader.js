@@ -16,6 +16,7 @@ import { readTag } from './tag.js';
 import { isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, pinsOf, printOf, putRecord, repliesSince, saveChat, stateBefore } from './store.js';
 
 let job = null;                 // { index, ctl }
+let next = null;                // ответ, который прочитать сразу после текущего чтения
 const FULL_EVERY = 10;          // раз во столько чтений помощник снова видит карточку и персону целиком
 const SECTIONS = ['NOW', 'HIM', 'HER', 'OPEN', 'TRAITS', 'FACTS'];
 const hasMemory = sections => SECTIONS.some(k => k in sections);
@@ -70,6 +71,7 @@ const done = info => { for (const fn of doneWatchers) { try { fn(info); } catch 
 export const failureOf = index => failed.get(index) || null;
 
 export function stopReading() {
+    next = null;
     if (!job) return;
     job.ctl.abort();
     job = null;
@@ -97,7 +99,16 @@ export function readReply(index, { again = false } = {}) {
         log.event(`ответ #${index}: не читаю — до чтения ещё ${left} ${left === 1 ? 'ответ' : left < 5 ? 'ответа' : 'ответов'} (стоит «раз в ${every}»); заметка основной модели — из прошлой памяти`, 'чтение');
         return;
     }
+    // идёт чтение более раннего ответа (помощник медленный, игрок пишет быстро): не выбрасываем почти готовый
+    // запрос — дочитываем его, а этот ответ читаем сразу следом (новое чтение охватит всё с того места)
+    if (job && !again && job.index === index) return;     // этот ответ уже читается
+    if (job && !again && job.index < index) {
+        if (next !== index) log.event(`ответ #${index}: дочитываю #${job.index}, этот прочитаю сразу следом`, 'чтение');
+        next = index;
+        return;
+    }
     if (job) job.ctl.abort();
+    next = null;
     failed.delete(index);
     const mine = { index, ctl: new AbortController() };
     job = mine;
@@ -113,7 +124,14 @@ export function readReply(index, { again = false } = {}) {
             if (mine.entry) { mine.entry.ok = false; mine.entry.error = why; }
             if (mine.exchange) mine.exchange.error = why;
         })
-        .finally(() => { if (job === mine) { job = null; ping(); } });
+        .finally(() => {
+            if (job !== mine) return;
+            job = null;
+            ping();
+            const later = next;
+            next = null;
+            if (later != null) readReply(later);
+        });
 }
 
 /**
@@ -166,6 +184,7 @@ async function run(index, signal, mine = {}) {
     if (profile.error) throw new Error(profile.error);
 
     const msg = c.chat[index];
+    const chatId = c.getCurrentChatId?.();
     const swipe = msg.swipe_id ?? 0;
     const print = printOf(msg.mes);
     const before = stateBefore(index);
@@ -247,13 +266,15 @@ async function run(index, signal, mine = {}) {
     }
 
     // пока помощник думал, ответ могли пролистать, удалить или переписать
-    const now = c.chat[index];
-    if (now !== msg || (now.swipe_id ?? 0) !== swipe || printOf(now.mes) !== print) {
+    // другие расширения перезагружают чат (новые объекты сообщений) — сверяем чат, свайп и текст, а не сам объект
+    const cc = ctx();
+    const now = cc.chat?.[index];
+    if ((chatId && cc.getCurrentChatId?.() !== chatId) || !now || now.is_user || (now.swipe_id ?? 0) !== swipe || printOf(now.mes) !== print) {
         log.warn(`ответ #${index} сменился, пока помощник читал — результат не записан`);
         entry.error = 'ответ сменился, пока помощник читал';
         return;
     }
-    putRecord(msg, print, after);
+    putRecord(now, print, after);
     entry.ok = true;
     saveChat();
     after.last.partial = missing;

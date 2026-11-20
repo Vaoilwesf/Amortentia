@@ -218,6 +218,15 @@ export function similar(a, b) {
     return both / Math.min(A.size, B.size) >= 0.8 && both / Math.max(A.size, B.size) >= 0.6;
 }
 
+/** Смысл a почти целиком уже есть в b (чтобы не повторять одно и то же в заметке) */
+export function covers(b, a) {
+    const A = stems(a), B = stems(b);
+    if (!A.size || !B.size) return false;
+    let both = 0;
+    for (const w of A) if (B.has(w)) both++;
+    return both / A.size >= 0.6;
+}
+
 // #endregion
 
 // #region Ход
