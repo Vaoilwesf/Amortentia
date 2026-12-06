@@ -1,8 +1,7 @@
 /*
  * Инфоблок в чате — одна строка у последнего ответа бота: сверху, посередине или снизу (по образцу Hearthtide).
  * Нажатие открывает окно отношений. В настройках строку можно выключить.
- * Таверна и другие расширения перерисовывают текст ответа и стирают чужие узлы — блок возвращается сразу,
- * в том же такте; если кто-то двигает разметку без конца, ненадолго перестаём за ним гоняться.
+ * После перерисовки сообщения возвращаем строку к тому же тексту, оставляя место соседним блокам.
  */
 import { settings } from '../core/settings.js';
 import { lineHtml } from './view.js';
@@ -35,13 +34,13 @@ function textEnd(text) {
     for (let i = nodes.length - 1; i >= 0; i--) if (hasText(nodes[i])) return nodes[i];
     return null;
 }
-const putAfter = (ref, el) => { if (ref.nextSibling !== el) ref.parentNode.insertBefore(el, ref.nextSibling); };
-/** уже стоит сразу после текста — не двигаем, иначе блок прыгает, пока дорисовываются картинки */
-function settled(node) {
-    if (!node.isConnected) return false;
-    let p = node.previousSibling;
-    while (p && (p.nodeType === 8 || (p.nodeType === 3 && !p.textContent.trim()))) p = p.previousSibling;
-    return !!p && hasText(p) && !foreignBox(p);
+function putAfter(ref, node) {
+    if (node.parentNode === ref.parentNode) {
+        let p = node.previousSibling;
+        while (p && p !== ref && (foreignBox(p) || p.nodeType === 8 || (p.nodeType === 3 && !p.textContent.trim()))) p = p.previousSibling;
+        if (p === ref) return;
+    }
+    ref.after(node);
 }
 
 function place(el, node) {
@@ -49,13 +48,14 @@ function place(el, node) {
     if (!text) return;
     const pos = settings().position;
     if (pos === 'top') {
-        if (text.previousSibling !== node) text.insertAdjacentElement('beforebegin', node);
+        if (node.parentNode !== text.parentNode || !(node.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING)) text.before(node);
+    } else if (text.classList.contains('inline_media')) {
+        putAfter(text, node);
     } else if (pos === 'middle') {
-        if (node.parentNode === text && settled(node)) return;
         const paras = [...text.children].filter(c => !isOurs(c) && hasText(c) && !foreignBox(c));
         if (paras.length >= 2) putAfter(paras[Math.ceil(paras.length / 2) - 1], node);
         else putAfter(textEnd(text) || text, node);
-    } else if (!(el.contains(node) && settled(node))) {
+    } else {
         putAfter(textEnd(text) || text, node);
     }
 }
@@ -74,7 +74,7 @@ export function drawBlock(index) {
     if (hold && index !== blockAt) return;
     const v = index >= 0 ? source?.(index) : null;
     const el = index >= 0 ? mesEl(index) : null;
-    if (!v || !el || !settings().showBlock) { dropBlock(); return; }
+    if (!v || !settings().showBlock) { dropBlock(); return; }
     const html = lineHtml(v.state, v.st);
     if (!block) {
         block = document.createElement('div');
@@ -84,7 +84,8 @@ export function drawBlock(index) {
     document.querySelectorAll('#chat .rl-ib').forEach(n => { if (n !== block) n.remove(); });
     if (block.innerHTML !== html) block.innerHTML = html;
     blockAt = index;
-    place(el, block);
+    if (el) place(el, block);
+    else block.remove();
 }
 
 // #endregion
@@ -92,35 +93,25 @@ export function drawBlock(index) {
 // #region Вернуть стёртый блок
 
 let observer = null;
-let moves = 0;
-let movesTimer = null;
-let cooling = false;
-const MAX_MOVES = 150;
 
 export function watchChat() {
     const chat = document.getElementById('chat');
     if (!chat) { setTimeout(watchChat, 500); return; }
     if (observer) return;
+    let frame = 0;
     observer = new MutationObserver(muts => {
-        if (!block || blockAt === null) return;
-        let changed = false;
-        for (const m of muts) {
-            if (m.target.nodeType === 1 && m.target.closest?.('.rl-ib')) continue;
-            const nodes = [...m.addedNodes, ...m.removedNodes];
-            if (nodes.length && nodes.every(isOurs)) continue;
-            changed = true;
-            break;
-        }
+        if (!block || blockAt === null || frame) return;
+        const changed = !block.isConnected || muts.some(m => m.type === 'attributes'
+            ? m.target.matches('.mes_text')
+            : !m.target.closest?.('.rl-ib') && ![...m.addedNodes, ...m.removedNodes].every(isOurs));
         if (!changed) return;
-        if (++moves > MAX_MOVES) {
-            if (!cooling) { cooling = true; setTimeout(() => { cooling = false; moves = 0; }, 2000); }
-            return;
-        }
-        if (!movesTimer) movesTimer = setTimeout(() => { moves = 0; movesTimer = null; }, 1000);
-        const el = mesEl(blockAt);
-        if (el) place(el, block);
+        frame = requestAnimationFrame(() => {
+            frame = 0;
+            const el = blockAt === null ? null : mesEl(blockAt);
+            if (el) place(el, block);
+        });
     });
-    observer.observe(chat, { childList: true, subtree: true });
+    observer.observe(chat, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 }
 
 // #endregion
