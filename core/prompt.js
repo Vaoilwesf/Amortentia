@@ -5,6 +5,7 @@
  *   buildHelperMessages — задание помощнику: прежняя память + новые сообщения → только то, что изменилось.
  * Обёртка по-английски, новые заметки — на выбранном языке. Чистые функции: имена и источники приходят снаружи.
  */
+import { BOUNDARY, TRAIT_RULE } from '../modules/personality/prompts.js';
 import { BASIS, KINDS, SHIFTS, TRAITS, covers, liveOpen, recentClosed, soreSpots } from './engine.js';
 import { promptLanguage } from './language.js';
 
@@ -161,7 +162,7 @@ broken: <t#> | <how the promise was broken>
 changed: <t#> | <what changed while it is still open: softened, deepened, now wants a book instead of flowers…>
 [/OPEN]`;
     const traits = first
-        ? `[TRAITS] — his from the card (2-6 lines), hers from the persona (0-4 lines; none if the persona only describes looks); from the story only patterns already repeated, never one reaction
+        ? `[TRAITS] — ${TRAIT_RULE}
 add: <him / her> | <kind> | <the trait, plainly> | <basis>
 [/TRAITS]`
         : `[TRAITS] — only a lasting pattern [NEW] revealed or changed, usually nothing; ids from memory
@@ -223,11 +224,12 @@ export function buildHelperMessages({ state, first, full = first, span = 1, sour
         langSlip ? `Your previous notes used the wrong language. Write all free text in ${language} this time.` : '',
         state?.ready && (state.lang !== lang || langSlip) ? `Exception to the changed-lines rule: restate current status, dynamic, summary, outlook, feelings and shown behaviour in ${language}, even if unchanged. Keep existing facts and ids intact. Do not duplicate open items.` : '',
         HONESTY(char, user),
+        tasks.some(t => t.section === 'TYPES') ? BOUNDARY : '',
         STYLE(language),
         'Reply with these sections and nothing else:',
         format(first, char, user),
         ...tasks.map(t => `[${t.section}]\n${names(t.task.trim(), char, user)}\n[/${t.section}]`),
-        `Check every free-text value, including feelings, causes and trust topics: ${language} only. Keep the requested format.`,
+        `Check every free-text value, including feelings, causes and trust topics: ${language} only. Keep the requested format.${tasks.some(t => t.section === 'TYPES') ? ' Only the verification excerpt retains its source language.' : ''}`,
     ].filter(Boolean).join('\n\n');
 
     return [

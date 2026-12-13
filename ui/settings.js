@@ -8,6 +8,11 @@ import { allModules } from '../core/modules.js';
 import { listProfiles, resolveProfile, sendSide, reasonOf } from '../core/side.js';
 import { clearJournal, downloadReport } from '../core/report.js';
 
+const portraitSettings = [
+    ['personalityPercent', 'Показывать проценты', 'Доли на кольцах после шести сцен у каждого героя.'],
+    ['personalityInfluence', 'Влияние на отыгрыш', 'Только для персонажа бота. Персона остаётся за игроком.'],
+];
+
 const langHint = 'Для инфоблока и новых заметок. Сохранённые записи остаются на прежнем языке.';
 function langPicker(where, lang) {
     return `<div class="am-lang" role="radiogroup" aria-label="Язык" aria-describedby="am-lang-${where}">
@@ -72,6 +77,9 @@ export function formHtml(where) {
                 <span class="rl-mod-icon">${icon(m.icon || 'fa-puzzle-piece')}</span>
                 <span class="rl-mod-text"><b>${esc(m.title)}</b>${m.about ? `<small>${esc(m.about)}</small>` : ''}</span>
             </label>`).join('')}
+            <div data-am-types-options ${s.modules?.personality ? '' : 'hidden'}>
+            ${portraitSettings.map(([key, title]) => `<label class="checkbox_label rl-check-label"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''}><span>${title}</span></label>`).join('')}
+            </div>
         </section>` : ''}
         <section class="rl-set-sec">
             <div class="rl-set-title">${icon('fa-life-ring')}Помощь</div>
@@ -119,6 +127,7 @@ export function bindForm(root) {
     root.addEventListener('change', e => {
         const el = e.target;
         if (el.dataset.set === 'enabled') setSetting('enabled', el.checked);
+        else if (portraitSettings.some(([key]) => el.dataset.set === key)) setSetting(el.dataset.set, el.checked);
         else if (el.dataset.set === 'showBlock') setSetting('showBlock', el.checked);
         else if (el.dataset.set === 'reportDetail') setSetting('reportDetail', el.checked);
         else if (el.dataset.set === 'profile') setSetting('profile', el.value);
@@ -168,6 +177,7 @@ export function syncForm(root) {
     if (en) en.checked = !!s.enabled;
     const rd = root.querySelector('[data-set="reportDetail"]');
     if (rd) rd.checked = !!s.reportDetail;
+    syncPortraitSettings(root, s);
     const sb = root.querySelector('[data-set="showBlock"]');
     if (sb) sb.checked = !!s.showBlock;
     root.querySelectorAll('.rl-pos-row').forEach(r => { r.hidden = !s.showBlock; });
@@ -183,6 +193,14 @@ const toggle = (key, on, label) => `<button type="button" class="am-toggle" role
 const setRow = (name, desc, ctl, select = false) => `<div class="am-setting${select ? ' am-setting-select' : ''}">
     <div class="am-setting-text"><div class="am-setting-name">${name}</div>${desc ? `<div class="am-setting-desc">${desc}</div>` : ''}</div>${ctl}
 </div>`;
+
+function syncPortraitSettings(root, s) {
+    root.querySelectorAll('[data-am-types-options]').forEach(el => { el.hidden = !s.modules?.personality; });
+    for (const [key] of portraitSettings) {
+        const input = root.querySelector('input[data-set="' + key + '"]');
+        if (input) input.checked = !!s[key];
+    }
+}
 
 export function winSettingsHtml() {
     const s = settings();
@@ -212,6 +230,9 @@ export function winSettingsHtml() {
         ${mods.length ? `<div class="am-set-title">Модули</div>
         <div class="am-card am-set-card">
             ${mods.map(m => setRow(esc(m.title), esc(m.about || ''), toggle(`mod:${m.id}`, !!(s.modules?.[m.id] ?? m.defaultOn ?? true), `Модуль ${m.title}`))).join('')}
+            <div data-am-types-options ${s.modules?.personality ? '' : 'hidden'}>
+                ${portraitSettings.map(([key, title, about]) => setRow(title, about, toggle(key, !!s[key], title))).join('')}
+            </div>
         </div>` : ''}
         <div class="am-settings-note">Настройки сохраняются сразу и совпадают с меню расширений.</div>
     </div>`;
@@ -244,6 +265,7 @@ export function bindWinSettings(root) {
 }
 
 export function syncWinSettings(root) {
+    syncPortraitSettings(root, settings());
     const s = settings();
     syncLang(root, s.lang);
     root.querySelectorAll('[data-am-toggle]').forEach(t => {

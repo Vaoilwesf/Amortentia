@@ -186,11 +186,11 @@ function eventsCard(state, t) {
     return card(t('События', 'Events'), t('Свежие сверху', 'Newest first'), html, 'am-events');
 }
 
-function modulesHtml(state, open, lang) {
-    const list = activeModules().map(m => {
-        const p = call(m, 'panel', { state, lang, mod: modState(state, m), pins: pinsOf(m.id) }, null);
+function modulesHtml(state, open, lang, names, early = false) {
+    const list = activeModules().filter(m => !early || m.id === 'personality').map(m => {
+        const p = call(m, 'panel', { state, lang, names, mod: modState(state, m), pins: pinsOf(m.id) }, null);
         if (!p) return '';
-        const isOpen = open?.has(m.id) ?? m.id === 'psychology';
+        const isOpen = open?.has(m.id) ?? ['psychology', 'personality'].includes(m.id);
         return `<details class="am-card am-module" data-mod-panel="${esc(m.id)}"${isOpen ? ' open' : ''}>
             <summary><span>${esc(p.title || m.title)}</span>${icon('fa-chevron-down')}</summary>
             <div class="am-module-content">${p.html}</div>
@@ -213,10 +213,11 @@ export function windowHtml(state, st, who, open = null) {
     const t = language(st.lang);
     const hero = pairHtml(state, st, who);
     const names = { char: who.char.name, user: who.user.name };
-    if (st.opening) return `${hero}<div class="am-section-gap">${card(t('С чего начнётся', 'Getting started'), '', `<div class="am-card-text">${t('Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и запишет, что между ними.', 'Amortentia starts with the first reply to your message. The helper skips the greeting and reads the card, persona and story to understand the relationship.')}</div>`)}</div>`;
+    const modules = modulesHtml(state, open, st.lang, names, st.opening || !state.ready);
+    if (st.opening) return `${hero}<div class="am-section-gap">${card(t('С чего начнётся', 'Getting started'), '', `<div class="am-card-text">${t('Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и запишет, что между ними.', 'Amortentia starts with the first reply to your message. The helper skips the greeting and reads the card, persona and story to understand the relationship.')}</div>`)}</div>${modules}`;
     if (!state.ready) {
         const text = st.error ? `${t('Помощник не ответил', 'The helper did not respond')}: ${esc(st.error)}` : st.reading ? t('Помощник читает карточку, персону и историю. Это займёт немного времени.', 'The helper is reading the card, persona and story. This may take a moment.') : t('Последний ответ ещё не прочитан. Нажми «Прочитать сейчас» внизу.', 'The latest reply has not been read. Choose “Read now” below.');
-        return `${hero}<div class="am-section-gap">${card(st.error ? t('Что-то пошло не так', 'Something went wrong') : t('Первое чтение', 'First reading'), '', `<div class="am-card-text${st.error ? ' am-bad-text' : ''}">${text}</div>`)}</div>`;
+        return `${hero}<div class="am-section-gap">${card(st.error ? t('Что-то пошло не так', 'Something went wrong') : t('Первое чтение', 'First reading'), '', `<div class="am-card-text${st.error ? ' am-bad-text' : ''}">${text}</div>`)}</div>${modules}`;
     }
     return `${hero}
         ${st.error ? `<div class="am-alert am-section-gap">${icon('fa-triangle-exclamation')}<span>${t('Последнее чтение не удалось', 'The last reading failed')}: ${esc(st.error)}. ${t('Ниже — прежняя память.', 'Previous notes are shown below.')}</span></div>` : ''}
@@ -224,7 +225,7 @@ export function windowHtml(state, st, who, open = null) {
         <div class="am-two-cols am-section-gap">${himCard(state, st, who.char.name)}${herCard(state, who.user.name, t)}</div>
         <div class="am-two-cols am-section-gap">${openCard(state, names, t)}${traitsCard(state, names, t)}</div>
         <div class="am-section-gap">${eventsCard(state, t)}</div>
-        ${modulesHtml(state, open, st.lang)}`;
+        ${modules}`;
 }
 
 /** Окно без данных: расширение выключено, нет чата или групповой чат */

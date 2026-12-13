@@ -13,6 +13,7 @@
  *
  * Фазы двигают события истории; время само по себе не лечит. Её мысли и поступки модуль не пишет.
  */
+import { PSY_RULE } from '../personality/prompts.js';
 import { esc, icon } from '../../core/const.js';
 import { cleared, kv, recentClosed, similar } from '../../core/engine.js';
 
@@ -109,6 +110,8 @@ export function normalize(m) {
 }
 
 /** Портрет с учётом закреплённых руками пунктов: закреплённое всегда сверху */
+const missing = v => /^(?:unknown|неизвестно|не указано|нет (?:данных|информации|упоминаний|сведений)|(?:not |never )(?:mentioned|specified|stated|described|provided)|no (?:mention|information|data|evidence))(?=$|[ .,!])|(?:карточк|персон)[^.!?]{0,40}(?:нет упоминаний|не (?:указан|описан|упомина|задан))|(?:card|persona) (?:does not|doesn't) (?:mention|specify|describe)/i.test(v || '');
+
 export function portraitOf(mod, pins = {}) {
     const out = {};
     for (const k of Object.keys(PORTRAIT)) {
@@ -116,7 +119,7 @@ export function portraitOf(mod, pins = {}) {
         const auto = mod.portrait?.[k];
         if (pin) out[k] = { ...pin, basis: 'manual', sure: 'confirmed', pinned: true };
         else if (auto?.edited) out[k] = { ...auto, basis: 'manual', sure: 'confirmed', pinned: true };     // правка до закреплений
-        else if (auto) out[k] = auto;
+        else if (auto && !missing(auto.text || auto.how)) out[k] = auto;
     }
     return out;
 }
@@ -175,10 +178,11 @@ needs: <what matters to him: safety, freedom, respect, family, closeness, work�
 triggers: <sensitive topics and why> | <basis> | <sure>
 soothe: <what really restores him> | <basis> | <sure>
 contexts: <where he is different: with her, with family, at work; none if not seen> | <basis> | <sure>
-Write unknown for what the card and story do not show.`
+Omit unsupported fields.`
         : `Portrait — only a line the new lines really clarified; usually none. Never change a line set by the player; if the scene contradicts it, write
 doubt: <portrait key> | <what in the scene goes against it>`;
     return `${RULES}
+${PSY_RULE}
 
 His psychology so far:
 ${memoryLines(mod, pins)}
@@ -216,6 +220,7 @@ export function apply({ state, mod: m, lines, first, pins = {}, lang = 'ru' }) {
         const p = pieces(v);
         if (k in PORTRAIT) {
             if (pinned[k]?.pinned) continue;              // закреплено вручную — не трогаем
+            if (missing(k === 'attach' ? p[1] : p[0]) || (k === 'attach' && p[0] === 'unknown' && !p[1])) continue;
             const was = m.portrait[k];
             const basis = word(k === 'attach' ? p[2] : p[1], BASIS) || was?.basis || 'inference';
             const sure = word(k === 'attach' ? p[3] : p[2], SURE) || (basis === 'inference' ? 'tentative' : 'confirmed');

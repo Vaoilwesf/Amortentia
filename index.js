@@ -17,17 +17,20 @@ import { tagOk } from './core/language.js';
 import { readTag, tagRule, thinTags, thinTagsText } from './core/tag.js';
 import { failureOf, onReading, readReply, readingNow, repliesLeft, stopReading } from './core/reader.js';
 import { directActive } from './core/side.js';
-import { isOpening, isRead, lastBotIndex, lastReadBefore, pinsOf, recordOf, repliesSince, saveChat, stateAfter, stateBefore, stateNow } from './core/store.js';
+import { printOf, isOpening, isRead, lastBotIndex, lastReadBefore, pinsOf, recordOf, repliesSince, saveChat, stateAfter, stateBefore, stateNow } from './core/store.js';
 import { dropBlock, drawBlock, holdBlock, setBlockSource, watchChat } from './ui/block.js';
 import { mountDrawer } from './ui/settings.js';
 import { openWindow, refreshWindow, setWindowSource } from './ui/window.js';
 import { restyleToasts } from './ui/notify.js';
 import { watchInfluence } from './ui/influence.js';
 
+import personality from './modules/personality/index.js';
 import psychology from './modules/psychology/index.js';
 
 // Модули: новый модуль — импорт и строка здесь (порядок — как в меню и в скрытом блоке)
 register(psychology);
+register(personality);
+let pendingCue = null;
 
 const IN_CHAT = 1;
 const AS_SYSTEM = 0;
@@ -87,12 +90,19 @@ function inject() {
     }
     const state = genState ?? stateNow();
     const [cn, un] = [shortName(c.name2), shortName(c.name1)];
-    const modLines = activeModules().map(m => names(call(m, 'inject', { state, mod: modState(state, m), pins: pinsOf(m.id) }, '') || '', cn, un));
+    const stale = staleness();
+    let cue = '';
+    const modLines = activeModules().map(m => {
+        const line = call(m, 'inject', { state, stale, mod: modState(state, m), pins: pinsOf(m.id) }, '');
+        if (line && m.id === 'personality') cue = state.mods.personality.cue.code;
+        return names(line || '', cn, un);
+    });
     // scan = false: лорбук не срабатывает на наши слова
-    const text = buildInject(state, cn, un, modLines, staleness()), tagText = rule();
+    const text = buildInject(state, cn, un, modLines, stale), tagText = rule();
     c.setExtensionPrompt(PROMPT_STATE, text, IN_CHAT, STATE_DEPTH, false, AS_SYSTEM);
     c.setExtensionPrompt(PROMPT_RULE, tagText, IN_CHAT, RULE_DEPTH, false, AS_SYSTEM);
     rememberPrompts(text, tagText);
+    return cue;
 }
 
 /**
@@ -203,7 +213,8 @@ function onGenerationAfterCommands(type, params, dryRun) {
     const chat = ctx().chat || [];
     const last = chat.length - 1;
     genState = ['swipe', 'regenerate', 'continue'].includes(type) && chat[last] && !chat[last].is_user ? stateBefore(last) : null;
-    inject();
+    const code = inject();
+    pendingCue = code ? { code, chat: ctx().getCurrentChatId?.() ?? chat } : null;
     noteSent(type);
 }
 
@@ -224,6 +235,7 @@ function onGenerationEnded() {
     if (catchUp) setTimeout(catchUpRead, 1500);
     if (!generating) return;
     generating = false;
+    pendingCue = null;
     genState = null;
     holdBlock(false);
     inject();
@@ -239,7 +251,15 @@ function onMessageReceived(index) {
         log.warn(`ответ пришёл в #${index}, а там сообщение собеседницы — чат перезагрузили посреди ответа`, 'событие',
             'Проверьте последние сообщения: текст ответа мог заменить её сообщение, а в конце остаться обрывок. Восстановите её сообщение и перегенерируйте ответ.');
         catchUpRead();
-    } else readReply(index);
+    } else {
+        if (msg && !msg.is_system && pendingCue?.chat === (ctx().getCurrentChatId?.() ?? ctx().chat)) {
+            msg.extra ??= {};
+            msg.extra.amortentiaCue ??= {};
+            msg.extra.amortentiaCue[(msg.swipe_id ?? 0) + ':' + printOf(msg.mes)] = pendingCue.code;
+            pendingCue = null;
+        }
+        readReply(index);
+    }
     scheduleRender();
 }
 
@@ -265,7 +285,7 @@ function onChatChanged() {
 }
 
 function onChanged({ keepReading = false } = {}) {
-    if (!keepReading) stopReading();
+    if (!keepReading) { stopReading(); pendingCue = null; }
     genState = null;
     if (generating) { generating = false; holdBlock(false); }
     inject();
@@ -328,7 +348,7 @@ function init() {
     for (const evt of [E.CHARACTER_MESSAGE_RENDERED, E.USER_MESSAGE_RENDERED, E.MESSAGE_UPDATED, E.MORE_MESSAGES_LOADED]) on(evt, scheduleRender);
 
     watchInfluence(tab => openWindow(tab));
-    const SETTING = { lang: 'язык', enabled: 'расширение', showBlock: 'инфоблок в чате', position: 'место инфоблока', profile: 'профиль помощника', every: 'как часто читает', depth: 'сколько сообщений помнит', modules: 'модули', reportDetail: 'подробный журнал', look: 'вид окна', notify: 'уведомления' };
+    const SETTING = { personalityInfluence: 'влияние типов', personalityPercent: 'проценты на кольце', lang: 'язык', enabled: 'расширение', showBlock: 'инфоблок в чате', position: 'место инфоблока', profile: 'профиль помощника', every: 'как часто читает', depth: 'сколько сообщений помнит', modules: 'модули', reportDetail: 'подробный журнал', look: 'вид окна', notify: 'уведомления' };
     onSettings(key => {
         const v = settings()[key];
         log.info(`${SETTING[key] || key}: ${key === 'modules' ? allModules().map(m => `${m.title} ${(v?.[m.id] ?? m.defaultOn ?? true) ? 'вкл' : 'выкл'}`).join(', ') : key === 'profile' ? (v === 'auto' ? 'текущий профиль таверны' : 'свой профиль') : typeof v === 'boolean' ? (v ? 'вкл' : 'выкл') : v}`, 'настройки');

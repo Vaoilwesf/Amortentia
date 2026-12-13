@@ -1,0 +1,144 @@
+import { ctx, esc, icon } from '../../core/const.js';
+import { settings } from '../../core/settings.js';
+import { profile, keyOf, actors } from './model.js';
+
+const dictionary = {
+    psychopathic: ['психопатический', 'psychopathic', '#e08f88',
+        'Власть над другими помогает чувствовать себя защищённее. Важны повторяющиеся пренебрежение чужой волей, жестокость или слабый отклик на причинённый вред. Понимание чужих чувств и сопереживание могут расходиться.',
+        'Control over others can serve a sense of security. Look for repeated disregard of autonomy, cruelty or limited concern about harm. Understanding feelings and sharing them can differ.'],
+    narcissistic: ['нарциссический', 'narcissistic', '#e7acbe',
+        'Самоощущение сильно зависит от того, как героя видят другие. Особенно важно, что происходит с самооценкой при признании или разочаровании.',
+        'A sense of worth depends heavily on how others see the character. Recognition and disappointment can change how they value themselves.'],
+    schizoid: ['шизоидный', 'schizoid', '#a8bbeb',
+        'Желание близости соседствует с потребностью сохранять внутреннюю свободу. Важна связь между ощущением вторжения и уходом в собственный мир.',
+        'The wish for contact coexists with a need for inner freedom. Withdrawal may protect a sense of self when closeness feels intrusive.'],
+    paranoid: ['параноидальный', 'paranoid', '#e3be80',
+        'Уязвимость связана с ожиданием чужого злого умысла. Важно, как герой проверяет подозрения и меняет мнение с появлением новых сведений.',
+        'Vulnerability may be managed by anticipating hostile intent. What matters is how suspicions are tested and revised.'],
+    depressive: ['депрессивный', 'depressive', '#a1c9b0',
+        'Сохранить связь с другим помогает принятие вины на себя. Значимы переживание потери и то, как распределяется ответственность.',
+        'Taking blame inward can protect attachment. Loss, guilt and the distribution of responsibility matter.'],
+    manic: ['маниакальный', 'manic', '#efab76',
+        'Активность может помогать избегать переживания утраты, зависимости или беспомощности. Энергичность сама по себе мало о чём говорит.',
+        'Activity can ward off grief, dependence or helplessness. Energy alone tells us little.'],
+    masochistic: ['мазохистический', 'masochistic', '#c3a2dd',
+        'Самоограничение может помогать сохранить отношения или чувство собственного достоинства. Пережитый вред ничего не говорит о желании или согласии.',
+        'Self-denial may protect connection or dignity. Suffering never implies desire or consent.'],
+    obsessive_compulsive: ['обсессивно-компульсивный', 'obsessive-compulsive', '#77c9c6',
+        'Порядок, обдумывание и самоконтроль помогают справляться с неопределённостью, гневом или виной. Важно, насколько этого требует сама ситуация.',
+        'Order, deliberation and self-control may contain uncertainty, anger or guilt. Actual demands of the situation matter.'],
+    hysterical: ['истерический', 'hysterical', '#e4d7a1',
+        'Через эмоциональный отклик значимого человека герой ищет взаимность и ощущение собственного влияния, особенно при неравенстве сил.',
+        'Emotional engagement with significant others may sustain reciprocity and agency, particularly when power feels unequal.'],
+    self_worth: ['чувствительность самооценки', 'self-worth sensitivity', '#aaa',
+        'Чувствительность к оценке отмечается отдельно. Её причины остаются открытыми.',
+        'Sensitivity around self-worth is tracked separately. Its origins remain open.'],
+    neutral: ['без ясного типа', 'no clear pattern', '#80818c'],
+};
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const dot = code => '<i class="amt-dot" aria-hidden="true" style="background:' + dictionary[code][2] + '"></i>';
+
+function ring(p, t) {
+    const n = p.scenes.length;
+    let end = 0;
+    const stops = [...p.styles.map(x => x.code), 'neutral'].filter(k => p.parts[k]).map(k => {
+        const start = end;
+        end += p.parts[k];
+        return dictionary[k][2] + ' ' + start + '% ' + end + '%';
+    });
+    return '<div class="amt-ring" aria-hidden="true" style="--amt-sectors:' + stops.join(',') + '"><strong>' + n
+        + '</strong><small>' + t('сцен', 'scenes') + '</small></div>';
+}
+
+const joinList = (items, t) => items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + t(' и ', ' and ') + items.at(-1);
+const instrumental = word => word.replace(/ый$/, 'ым').replace(/ий$/, 'им');
+
+export function heading(p, t, label) {
+    const more = p.styles.filter(x => x.repeated && x.code !== p.leader && !p.tied.includes(x.code));
+    const list = more.map(x => label(x.code));
+    if (p.tied.length) {
+        const equal = p.tied.map(label);
+        return t('Смешанный тип — ', 'Mixed type — ') + joinList([...equal, ...list], t);
+    }
+    if (p.leader) {
+        const lead = cap(label(p.leader));
+        if (!more.length) return lead;
+        return lead + t(', смешанный с ', ', mixed with ') + joinList(list.map(v => t(instrumental(v), v)), t);
+    }
+    if (more.length) return t('Повторяются черты · ', 'Recurring patterns · ') + joinList(list, t);
+    return p.styles.some(x => x.review) ? t('Пересматриваю вывод', 'Reassessing the pattern') : t('Собираю наблюдения', 'Gathering observations');
+}
+
+function card(p, actor, name, en, t, show) {
+    const label = k => dictionary[k][en ? 1 : 0];
+    const n = p.scenes.length;
+    const last = p.scenes.at(-1);
+    const chart = show && n >= 6 && p.styles.length;
+    const prose = p.summaries.slice().reverse();
+    const mixed = prose.find(s => s.codes.length > 1 && (!p.leader || s.codes.includes(p.leader)));
+    const main = mixed || prose.find(s => !p.leader || s.codes.includes(p.leader));
+    const why = t('Почему такой вывод', 'Why this reading');
+    const fold = (id, title, content) => '<details data-am-person="' + actor + '-' + id + '"><summary>' + title
+        + icon('fa-chevron-down') + '</summary><div class="amt-inside">' + content + '</div></details>';
+    const controls = (x, restore = false) => '<div class="amt-actions"><button type="button" data-am-source="' + x.index + '">'
+        + t('Сообщение', 'Message') + ' #' + x.index + '</button><button type="button" data-rl-act="personality:exclude" data-key="'
+        + esc(keyOf(x)) + '">' + (restore ? t('Вернуть', 'Restore') : t('Исключить', 'Exclude')) + '</button></div>';
+    const sceneList = (code = '') => p.scenes.slice().reverse().map(scene => {
+        const items = scene.choices.filter(x => !code || x.signals.some(z => z.code === code));
+        return items.map(x => {
+            const notes = x.signals.filter(z => !code || z.code === code).map(z => {
+                const vote = scene.votes[z.code];
+                const kind = vote === 'counter' ? t('Иначе', 'Exception') : vote === 'support' ? t('В пользу', 'Support') : t('Неоднозначно', 'Ambiguous');
+                return '<div><b>' + kind + (code ? '' : ' · ' + label(z.code)) + '</b> — ' + esc(z.basis)
+                    + (z.doubt ? '<small>' + esc(z.doubt) + '</small>' : '') + '</div>';
+            }).join('');
+            return '<div class="amt-source"><strong>' + t('Сцена', 'Scene') + ' ' + scene.id
+                + (x.private ? t(' · внутренний текст', ' · private narration') : '') + '</strong><p>'
+                + esc([x.text, x.purpose].filter(Boolean).join(' · ')) + '</p>' + notes
+                + (x.alternative ? '<small>' + t('Возможное объяснение', 'Alternative') + ' — ' + esc(x.alternative) + '</small>' : '')
+                + controls(x) + '</div>';
+        }).join('');
+    }).join('');
+    const row = x => {
+        const k = x.code;
+        const status = x.review ? t('Вывод пересматривается', 'Under review')
+            : x.S === 1 ? t('Разовое наблюдение', 'One observation')
+            : x.stable ? t('Устойчивая тенденция', 'Established pattern')
+            : x.K === 1 ? t('В одном контексте', 'Context specific') : t('Повторяется', 'Recurring');
+        const text = prose.find(s => s.codes.length === 1 && s.codes[0] === k);
+        const title = dot(k) + '<span>' + cap(label(k)) + '<small>' + status + ' · ' + x.S + t(' из ', ' of ') + n + '</small></span>'
+            + (chart && k !== 'self_worth' ? '<b>' + p.parts[k] + '%</b>' : '');
+        return fold(k, title, '<p>' + dictionary[k][en ? 4 : 3] + '</p>'
+            + (text ? '<p>' + esc([text.text, ...text.details].join(' · ')) + '</p>' : '') + sceneList(k));
+    };
+    const recent = last?.choices.map(x => x.text).join(' · ');
+    const role = actor === 'char' ? t('Персонаж', 'Character') : t('Персона', 'Persona');
+    const active = p.styles.filter(x => last?.votes[x.code] === 'support').map(x => label(x.code));
+    return '<article class="amt-card"><header><span class="amt-avatar">' + esc(Array.from(name)[0]?.toUpperCase() || '·')
+        + '</span><div><small>' + role + '</small><strong>' + esc(name) + '</strong></div>'
+        + (chart ? ring(p, t) : '<span class="amt-count">' + t('Сцен', 'Scenes') + ' · ' + n + '</span>')
+        + '</header><div class="amt-headline">' + heading(p, t, label) + '</div>'
+        + (main ? '<p>' + esc(main.text) + '</p>' : '')
+        + (recent ? '<div class="amt-now"><small>' + t('Последний выбор', 'Latest choice') + '</small>' + esc(recent)
+            + (active.length ? '<small>' + cap(active.join(' · ')) + '</small>' : '') + '</div>'
+            : '<p>' + t('Здесь появятся наблюдения по игре после первого самостоятельного выбора.', 'Observations will appear after the first independent choice in play.') + '</p>')
+        + p.styles.map(row).join('')
+        + (chart && p.parts.neutral ? '<div class="amt-neutral">' + dot('neutral') + '<span>' + cap(label('neutral')) + '</span><b>' + p.parts.neutral + '%</b></div>' : '')
+        + (p.worth.S >= 2 ? row(p.worth) : '')
+        + (n ? fold('why', '<span>' + why + '</span>', sceneList()) : '')
+        + (p.excluded.length ? fold('removed', '<span>' + t('Исключённые сообщения', 'Excluded messages') + '</span>',
+            [...new Map(p.excluded.map(x => [x.id, x])).values()].map(x => controls(x, true)).join('')) : '')
+        + '</article>';
+}
+
+export function panel({ mod, pins, names = {}, lang }) {
+    const en = lang === 'en', t = (ru, eng) => en ? eng : ru;
+    const s = settings(), c = ctx();
+    const cards = actors.map(a => card(profile(mod, a, c.chat || [], pins), a, names[a] || (a === 'char' ? c.name2 : c.name1) || '·', en, t, s.personalityPercent));
+    return { title: t('Типы личности', 'Personality types'), html: '<div class="amt-wrap"><div class="amt-caption">'
+        + (s.personalityInfluence ? t('Влияние на персонажа включено', 'Character guidance enabled') : t('Только наблюдение', 'Observation only'))
+        + '</div><div class="amt-grid">' + cards.join('') + '</div><div class="amt-hint">'
+        + t('Учитываются последние 12 сцен с выбором каждого героя. Нажми на тип, чтобы увидеть его смысл и основания.', 'Each portrait uses up to 12 recent scenes with a choice. Open a type for its meaning and evidence.')
+        + (s.personalityPercent ? t(' С шести сцен кольцо показывает доли. Два проявления в одной сцене делят её поровну. Дробь рядом с типом учитывает каждую сцену целиком.', 'After six scenes the ring shows shares. Two patterns split one scene equally. Counts include each supporting scene in full.') : '')
+        + '</div></div>' };
+}
