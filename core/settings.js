@@ -7,6 +7,7 @@ import { ID, OLD_IDS, ctx } from './const.js';
 
 const DEFAULTS = {
     enabled: true,
+    lang: 'ru',             // язык инфоблока, карточек и новых заметок
     profile: 'auto',        // id профиля Connection Manager; auto — тот, что выбран в таверне сейчас
     position: 'bottom',     // top | middle | bottom — внутри последнего ответа бота
     depth: 10,              // сколько последних сообщений читает помощник
@@ -24,6 +25,7 @@ export const POSITIONS = [
     ['bottom', 'снизу', 'fa-arrow-down'],
 ];
 export const DEPTHS = [5, 10, 20, 30];
+export const LANGUAGES = [['ru', 'Русский'], ['en', 'English']];
 export const EVERY = [[1, 'каждый ответ'], [3, 'раз в 3'], [5, 'раз в 5']];
 export const NOTIFY = [['all', 'все', 'fa-bell'], ['key', 'важные', 'fa-star'], ['off', 'выкл', 'fa-bell-slash']];
 
@@ -35,6 +37,7 @@ export function settings() {
     const s = all[ID];
     for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined) s[k] = structuredClone(v);
     if (!POSITIONS.some(p => p[0] === s.position)) s.position = DEFAULTS.position;
+    if (!LANGUAGES.some(([id]) => id === s.lang)) s.lang = DEFAULTS.lang;
     if (!DEPTHS.includes(Number(s.depth))) s.depth = DEFAULTS.depth;
     if (!EVERY.some(e => e[0] === Number(s.every))) s.every = DEFAULTS.every;
     if (!['glass', 'theme'].includes(s.look)) s.look = DEFAULTS.look;

@@ -13,6 +13,7 @@ import { catchErrors, log } from './core/log.js';
 import { isActive, onSettings, settings } from './core/settings.js';
 import { activeModules, allModules, call, modState, register } from './core/modules.js';
 import { buildInject, lastPrompts, names, rememberPrompts } from './core/prompt.js';
+import { tagOk } from './core/language.js';
 import { readTag, tagRule, thinTags, thinTagsText } from './core/tag.js';
 import { failureOf, onReading, readReply, readingNow, repliesLeft, stopReading } from './core/reader.js';
 import { directActive } from './core/side.js';
@@ -69,7 +70,12 @@ function catchUpRead() {
 // #region Промпт основной модели
 
 
-const rule = () => tagRule(shortName(ctx().name2), shortName(ctx().name1));
+function rule() {
+    const c = ctx();
+    const lang = settings().lang;
+    const previous = readTag(c.chat?.[lastBotIndex()]?.mes);
+    return tagRule(shortName(c.name2), shortName(c.name1), lang, !tagOk(previous, lang));
+}
 
 function inject() {
     const c = ctx();
@@ -130,7 +136,8 @@ function viewAt(index) {
             error: failureOf(index),
             unread: !rec && state.ready,
             next: rec ? 0 : repliesLeft(index),          // между чтениями: сколько ответов до следующего
-            live: rec ? null : readTag(msg.mes),   // свежее чувство из скрытой строки — бесплатно, без помощника
+            lang: settings().lang,
+            live: rec ? null : readTag(msg.mes, settings().lang),   // свежее чувство из скрытой строки — бесплатно, без помощника
             char: ctx().name2,
         },
     };
@@ -139,7 +146,7 @@ function viewAt(index) {
 function viewForWindow() {
     if (!isActive()) return null;
     const i = lastBotIndex();
-    return i >= 0 && !isOpening(i) ? viewAt(i) : { state: stateNow(), st: { char: ctx().name2, opening: true } };
+    return i >= 0 && !isOpening(i) ? viewAt(i) : { state: stateNow(), st: { char: ctx().name2, opening: true, lang: settings().lang } };
 }
 
 let renderTimer = null;
@@ -321,7 +328,7 @@ function init() {
     for (const evt of [E.CHARACTER_MESSAGE_RENDERED, E.USER_MESSAGE_RENDERED, E.MESSAGE_UPDATED, E.MORE_MESSAGES_LOADED]) on(evt, scheduleRender);
 
     watchInfluence(tab => openWindow(tab));
-    const SETTING = { enabled: 'расширение', showBlock: 'инфоблок в чате', position: 'место инфоблока', profile: 'профиль помощника', every: 'как часто читает', depth: 'сколько сообщений помнит', modules: 'модули', reportDetail: 'подробный журнал', look: 'вид окна', notify: 'уведомления' };
+    const SETTING = { lang: 'язык', enabled: 'расширение', showBlock: 'инфоблок в чате', position: 'место инфоблока', profile: 'профиль помощника', every: 'как часто читает', depth: 'сколько сообщений помнит', modules: 'модули', reportDetail: 'подробный журнал', look: 'вид окна', notify: 'уведомления' };
     onSettings(key => {
         const v = settings()[key];
         log.info(`${SETTING[key] || key}: ${key === 'modules' ? allModules().map(m => `${m.title} ${(v?.[m.id] ?? m.defaultOn ?? true) ? 'вкл' : 'выкл'}`).join(', ') : key === 'profile' ? (v === 'auto' ? 'текущий профиль таверны' : 'свой профиль') : typeof v === 'boolean' ? (v ? 'вкл' : 'выкл') : v}`, 'настройки');

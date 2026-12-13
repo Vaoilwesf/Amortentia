@@ -12,9 +12,11 @@ import { applyTurn, parseMemory, parseSections } from './engine.js';
 import { buildHelperMessages } from './prompt.js';
 import { gatherSources, hintFor, reasonOf, resolveProfile, sendSide, sourcesHash, sourcesLine } from './side.js';
 import { storyTimeAt, timeNote } from './clock.js';
+import { checkLanguage } from './language.js';
 import { readTag } from './tag.js';
 import { isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, pinsOf, printOf, putRecord, repliesSince, saveChat, stateBefore } from './store.js';
 
+let languageError = null;    // напоминание при следующем чтении того же чата
 let job = null;                 // { index, ctl }
 let next = null;                // ответ, который прочитать сразу после текущего чтения
 const FULL_EVERY = 10;          // раз во столько чтений помощник снова видит карточку и персону целиком
@@ -180,6 +182,7 @@ function detailOf(state) {
 
 async function run(index, signal, mine = {}) {
     const c = ctx();
+    const lang = settings().lang;
     const profile = await resolveProfile(settings().profile);
     if (profile.error) throw new Error(profile.error);
 
@@ -195,9 +198,10 @@ async function run(index, signal, mine = {}) {
     const notes = [];
     for (let i = lastRead + 1; i <= index; i++) {
         const m = c.chat[i];
-        if (m && !m.is_user && !m.is_system && !isOpening(i)) { const t = readTag(m.mes); if (t) notes.push(t); }
+        if (m && !m.is_user && !m.is_system && !isOpening(i)) { const t = readTag(m.mes, lang); if (t) notes.push(t); }
     }
-    const tag = readTag(msg.mes);
+    const tag = readTag(msg.mes, lang);
+    const langSlip = languageError?.chat === (chatId ?? c.chat) && languageError.lang === lang;
     const mods = activeModules();
     const tasks = mods.map(m => ({ section: m.section, task: call(m, 'ask', { state: before, mod: modState(before, m), first, pins: pinsOf(m.id) }, '') })).filter(t => t.task);
 
@@ -215,7 +219,7 @@ async function run(index, signal, mine = {}) {
     // время сюжета (Almanac): сколько прошло с прошлого чтения — от этого зависят стадии чувств
     const storyNow = storyTimeAt(index);
     const time = timeNote(storyNow, before.time ?? null);
-    const messages = buildHelperMessages({ state: before, first, full, span, sources, notes, tasks, time, char: shortName(c.name2), user: shortName(c.name1) });
+    const messages = buildHelperMessages({ state: before, lang, langSlip, first, full, span, sources, notes, tasks, time, char: shortName(c.name2), user: shortName(c.name1) });
 
     const model = profile.model || (profile.direct ? 'текущее подключение таверны' : 'профиль без модели');
     const what = first ? 'первое чтение: карточка, персона и начало истории' : `${span === 1 ? 'новый ответ' : `ответы с #${lastRead + 1} по #${index} (${span})`}${full ? ', карточка и персона целиком' : ''}`;
@@ -256,12 +260,24 @@ async function run(index, signal, mine = {}) {
     // частичный ответ: что пришло — применяем, чего нет — остаётся как было; чтение помечено как неполное
     entry.partial = missing;
     if (missing.length) log.warn(`ответ #${index}: ответ помощника неполный — нет ${missing.map(k => `[${k}]`).join(', ')}; эти части памяти остались прежними`, 'чтение', text);
-    const after = applyTurn(before, parseMemory(sections), { first, tag, span, fullHash: full ? hash : '' });
+    // Не затираем память другой локалью и не запускаем отдельный запрос на перевод.
+    if (settings().lang !== lang) throw new Error('язык изменился во время чтения, нажмите «Повторить»');
+    const { accepted, wrong, hasCoreText } = checkLanguage(sections, lang);
+    if (wrong.length) {
+        languageError = { chat: chatId ?? c.chat, lang };
+        if (!hasCoreText && (first || wrong.some(key => !key.startsWith('PSY.')))) {
+            throw new Error(`заметки не на выбранном языке (${wrong.join(', ')}), нажмите «Повторить»`);
+        }
+        log.warn(`ответ #${index}: пропущены строки на другом языке (${wrong.join(', ')})`, 'чтение');
+        sections = accepted;
+    } else if (langSlip) languageError = null;
+    const after = applyTurn(before, parseMemory(sections), { first, tag, span, lang, fullHash: full ? hash : '' });
+    if (wrong.length) after.last.skipped.push(`другой язык: ${wrong.join(', ')}`);
     if (storyNow != null) after.time = storyNow;
 
     for (const m of mods) {
         const lines = sections[m.section] || [];
-        const notes = call(m, 'apply', { state: after, mod: modState(after, m), lines, first, pins: pinsOf(m.id) }, []);
+        const notes = call(m, 'apply', { state: after, mod: modState(after, m), lines, first, lang, pins: pinsOf(m.id) }, []);
         if (Array.isArray(notes)) after.last.mods.push(...notes.map(x => ({ ...x, module: m.id })));
     }
 

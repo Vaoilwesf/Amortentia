@@ -3,10 +3,22 @@
  * Пока: включить, инфоблок в чате и где он, профиль помощника, как часто он читает и сколько сообщений помнит; ниже — модули.
  */
 import { ICON, ID, TITLE, esc, icon } from '../core/const.js';
-import { DEPTHS, EVERY, NOTIFY, POSITIONS, onSettings, setSetting, settings } from '../core/settings.js';
+import { DEPTHS, EVERY, LANGUAGES, NOTIFY, POSITIONS, onSettings, setSetting, settings } from '../core/settings.js';
 import { allModules } from '../core/modules.js';
 import { listProfiles, resolveProfile, sendSide, reasonOf } from '../core/side.js';
 import { clearJournal, downloadReport } from '../core/report.js';
+
+const langHint = 'Для инфоблока и новых заметок. Сохранённые записи остаются на прежнем языке.';
+function langPicker(where, lang) {
+    return `<div class="am-lang" role="radiogroup" aria-label="Язык" aria-describedby="am-lang-${where}">
+        ${LANGUAGES.map(([id, name]) => `<label><input type="radio" name="am-lang-${where}" data-set="lang" value="${id}" ${lang === id ? 'checked' : ''}>
+            <span lang="${id}">${icon('fa-check')}${name}</span></label>`).join('')}
+    </div>`;
+}
+
+function syncLang(root, lang) {
+    root.querySelectorAll('[data-set="lang"]').forEach(el => { el.checked = el.value === lang; });
+}
 
 export function formHtml(where) {
     const s = settings();
@@ -16,6 +28,8 @@ export function formHtml(where) {
         <section class="rl-set-sec">
             <div class="rl-set-title">${icon('fa-sliders')}Основное</div>
             <label class="checkbox_label rl-check-label"><input type="checkbox" data-set="enabled" ${s.enabled ? 'checked' : ''}><span>Включить</span></label>
+            <div class="rl-set-row"><span class="rl-set-label">Язык</span>${langPicker(where, s.lang)}</div>
+            <small class="rl-set-note" id="am-lang-${where}">${langHint}</small>
             <label class="checkbox_label rl-check-label"><input type="checkbox" data-set="showBlock" ${s.showBlock ? 'checked' : ''}><span>Инфоблок в чате</span></label>
             <div class="rl-set-row rl-pos-row"${s.showBlock ? '' : ' hidden'}><span class="rl-set-label">Где инфоблок</span>
                 <div class="rl-seg" role="radiogroup">
@@ -108,6 +122,7 @@ export function bindForm(root) {
         else if (el.dataset.set === 'showBlock') setSetting('showBlock', el.checked);
         else if (el.dataset.set === 'reportDetail') setSetting('reportDetail', el.checked);
         else if (el.dataset.set === 'profile') setSetting('profile', el.value);
+        else if (el.dataset.set === 'lang' && el.checked) setSetting('lang', el.value);
         else if (el.dataset.mod) setSetting('modules', { ...settings().modules, [el.dataset.mod]: el.checked });
     });
     root.addEventListener('click', e => {
@@ -143,6 +158,7 @@ function syncHint(root) {
 /** Привести уже открытую форму к текущим настройкам */
 export function syncForm(root) {
     const s = settings();
+    syncLang(root, s.lang);
     root.querySelectorAll('[data-pos]').forEach(b => { const on = b.dataset.pos === s.position; b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     root.querySelectorAll('[data-every]').forEach(b => { const on = Number(b.dataset.every) === Number(s.every); b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     syncHint(root);
@@ -176,6 +192,7 @@ export function winSettingsHtml() {
         <div class="am-set-title">Основное</div>
         <div class="am-card am-set-card">
             ${setRow('Включить расширение', 'Отношения, скрытые заметки для основной модели и чтения помощника.', toggle('enabled', !!s.enabled, 'Включить расширение'))}
+            ${setRow('Язык', `<span id="am-lang-window">${langHint}</span>`, langPicker('window', s.lang), true)}
             ${setRow('Инфоблок в чате', 'Короткая строка: отношения, его чувство и направление.', toggle('showBlock', !!s.showBlock, 'Инфоблок в чате'))}
             ${setRow('Расположение инфоблока', 'Относительно последнего ответа персонажа.', sel('position', 'Расположение инфоблока', POSITIONS.map(([v, t]) => [v, t[0].toUpperCase() + t.slice(1)]), s.position), true)}
             ${setRow('Уведомления', 'Что изменилось в памяти пары после чтения — это уйдёт основной модели в следующей заметке. Сбои чтения — всегда, кроме «Выключены».', sel('notify', 'Уведомления', [['all', 'Все изменения'], ['key', 'Только важные'], ['off', 'Выключены']], s.notify), true)}
@@ -206,6 +223,7 @@ export function bindWinSettings(root) {
         const el = e.target;
         const key = el.dataset.set;
         if (key === 'profile') setSetting('profile', el.value);
+        else if (key === 'lang' && el.checked) setSetting('lang', el.value);
         else if (key === 'position') setSetting('position', el.value);
         else if (key === 'every') setSetting('every', Number(el.value));
         else if (key === 'depth') setSetting('depth', Number(el.value));
@@ -227,6 +245,7 @@ export function bindWinSettings(root) {
 
 export function syncWinSettings(root) {
     const s = settings();
+    syncLang(root, s.lang);
     root.querySelectorAll('[data-am-toggle]').forEach(t => {
         const key = t.dataset.amToggle;
         let on;

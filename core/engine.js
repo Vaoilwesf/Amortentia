@@ -240,8 +240,11 @@ const short = (t, n = MAX.text) => { const s = String(t || '').replace(/\s+/g, '
  * span — сколько ответов охватывает чтение (для журнала).
  * fullHash — помощник видел карточку и персону целиком (отпечаток их текста).
  */
-export function applyTurn(prev, mem, { first = false, tag = null, span = 1, fullHash = '' } = {}) {
+export function applyTurn(prev, mem, { first = false, tag = null, span = 1, fullHash = '', lang = 'ru' } = {}) {
+    const en = lang === 'en';
+    const kindName = kind => cap(en ? KINDS[kind].en : KINDS[kind].label);
     const s = clone(prev);
+    s.lang = lang;
     const turn = s.turn = (s.turn || 0) + 1;
     s.seq ??= { t: 0, w: 0 };
     const changes = [];      // [{ sign, text }] — карточка «События»
@@ -259,9 +262,9 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
     const updated = [];
     if (!first) {
         const prev = JSON.parse(old);
-        for (const [part, key, label] of FIELDS) if ((prev[part][key] || '') !== (s[part][key] || '')) updated.push(label);
+        for (const [part, key, label] of FIELDS) if ((prev[part][key] || '') !== (s[part][key] || '')) updated.push(en ? key : label);
     }
-    if (!first && s.rel.status && was.status && s.rel.status !== was.status) changes.push({ type: 'status', sign: SHIFTS[s.rel.shift]?.sign || 0, text: `Теперь: ${s.rel.status}` });
+    if (!first && s.rel.status && was.status && s.rel.status !== was.status) changes.push({ type: 'status', sign: SHIFTS[s.rel.shift]?.sign || 0, text: `${en ? 'Now' : 'Теперь'}: ${s.rel.status}` });
 
     // незавершённое
     const byId = id => s.open.find(x => x.id === id);
@@ -271,7 +274,7 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
             if (twin) { twin.touched = turn; skipped.push(`повтор ${twin.id}`); continue; }
             const item = { id: `t${++s.seq.t}`, kind: op.kind, who: op.who, text: short(op.text), private: !!op.private, since: turn, touched: turn, end: '', how: '', endTurn: null };
             s.open.push(item);
-            if (!first) changes.push({ type: 'add', kind: op.kind, sign: op.kind === 'grudge' || op.kind === 'conflict' || op.kind === 'lie' ? -1 : 0, text: `${cap(KINDS[op.kind].label)}: ${item.text}` });
+            if (!first) changes.push({ type: 'add', kind: op.kind, sign: op.kind === 'grudge' || op.kind === 'conflict' || op.kind === 'lie' ? -1 : 0, text: `${kindName(op.kind)}: ${item.text}` });
             continue;
         }
         if (first) { skipped.push(`${op.op} ${op.id} в первом чтении`); continue; }
@@ -280,7 +283,7 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
         if (item.end) { skipped.push(`${op.op} ${op.id}: уже закрыт`); continue; }
         item.touched = turn;
         if (op.op === 'changed') {
-            if (op.text && !similar(op.text, item.text)) { item.how = short(op.text); changes.push({ type: 'change', kind: item.kind, sign: 0, text: `${cap(KINDS[item.kind].label)} — ${item.how}` }); }
+            if (op.text && !similar(op.text, item.text)) { item.how = short(op.text); changes.push({ type: 'change', kind: item.kind, sign: 0, text: `${kindName(item.kind)} — ${item.how}` }); }
             continue;
         }
         // нарушить можно только обещание; у остального «нарушено» — это «не случилось»
@@ -288,11 +291,11 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
         item.end = end;
         item.how = short(op.text);
         item.endTurn = turn;
-        const word = end === 'done' ? KINDS[item.kind].done : ENDS[end].label;
-        changes.push({ type: end, kind: item.kind, sign: end === 'done' && (item.kind === 'secret' || item.kind === 'lie') ? -1 : ENDS[end].sign, text: `${cap(KINDS[item.kind].label)} «${item.text}» — ${word}${item.how ? `: ${item.how}` : ''}` });
+        const word = en ? { done: 'resolved', dropped: 'dropped', broken: 'broken' }[end] : end === 'done' ? KINDS[item.kind].done : ENDS[end].label;
+        changes.push({ type: end, kind: item.kind, sign: end === 'done' && (item.kind === 'secret' || item.kind === 'lie') ? -1 : ENDS[end].sign, text: `${kindName(item.kind)} «${item.text}» — ${word}${item.how ? `: ${item.how}` : ''}` });
         // нарушенное обещание и раскрытая тайна — это уже факт
-        if (end === 'broken') addFact(s, `Нарушил обещание: ${item.text}${item.how ? ` — ${item.how}` : ''}`, turn);
-        if (end === 'done' && (item.kind === 'secret' || item.kind === 'lie')) addFact(s, `Раскрылось: ${item.text}`, turn);
+        if (end === 'broken') addFact(s, `${en ? 'Broken promise' : 'Нарушил обещание'}: ${item.text}${item.how ? ` — ${item.how}` : ''}`, turn);
+        if (end === 'done' && (item.kind === 'secret' || item.kind === 'lie')) addFact(s, `${en ? 'Revealed' : 'Раскрылось'}: ${item.text}`, turn);
     }
 
     // личности и слабости
@@ -307,7 +310,7 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
             }
             const item = { id: `w${++s.seq.w}`, who: op.who, kind: op.kind, text: short(op.text), basis: op.basis, since: turn, touched: turn };
             s.traits.push(item);
-            if (!first) changes.push({ type: 'trait', sign: 0, text: `${op.who === 'her' ? 'О ней' : 'О нём'}: ${item.text}` });
+            if (!first) changes.push({ type: 'trait', sign: 0, text: `${op.who === 'her' ? (en ? 'About her' : 'О ней') : (en ? 'About him' : 'О нём')}: ${item.text}` });
             continue;
         }
         if (first) continue;
@@ -316,9 +319,9 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
         const item = s.traits[i];
         if (op.op === 'removed') {
             s.traits.splice(i, 1);
-            changes.push({ type: 'trait', sign: 0, text: `${item.who === 'her' ? 'Она' : 'Он'} больше не так: ${item.text}${op.text ? ` — ${op.text}` : ''}` });
+            changes.push({ type: 'trait', sign: 0, text: `${en ? (item.who === 'her' ? 'No longer true of her' : 'No longer true of him') : (item.who === 'her' ? 'Она больше не так' : 'Он больше не так')}: ${item.text}${op.text ? ` — ${op.text}` : ''}` });
         } else {
-            if (op.text && !similar(op.text, item.text)) { changes.push({ type: 'trait', sign: 0, text: `${item.who === 'her' ? 'Она' : 'Он'}: ${short(op.text)} (было: ${item.text})` }); item.text = short(op.text); }
+            if (op.text && !similar(op.text, item.text)) { changes.push({ type: 'trait', sign: 0, text: `${item.who === 'her' ? (en ? 'She' : 'Она') : (en ? 'He' : 'Он')}: ${short(op.text)} (${en ? 'previously' : 'было'}: ${item.text})` }); item.text = short(op.text); }
             if (op.basis) item.basis = op.basis;
             item.touched = turn;
         }
@@ -357,7 +360,7 @@ export function applyTurn(prev, mem, { first = false, tag = null, span = 1, full
     for (const k of ['open', 'traits', 'facts']) s.archive[k] = s.archive[k].slice(-MAX.archive);
 
     if (first) {
-        changes.push({ type: 'first', sign: 0, text: s.rel.status ? `Начало: ${s.rel.status}` : 'Первое чтение' });
+        changes.push({ type: 'first', sign: 0, text: s.rel.status ? `${en ? 'Start' : 'Начало'}: ${s.rel.status}` : (en ? 'First reading' : 'Первое чтение') });
     }
     if (fullHash) s.full = { turn, hash: fullHash };
 

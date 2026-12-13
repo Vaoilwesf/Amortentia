@@ -7,18 +7,21 @@
  * Чистые функции, без таверны.
  */
 
+import { promptLanguage, tagOk } from './language.js';
+
 export const TAG_RE = /<!--\s*RL\b([\s\S]*?)-->/gi;
 const ODD_SPACES = /[  -   　]/g;
 /** Сколько последних строк оставлять в истории промпта */
 export const KEEP_IN_PROMPT = 2;
 
 /** Последняя скрытая строка в тексте → { feeling, cause } или null */
-export function readTag(text) {
+export function readTag(text, lang) {
     const all = [...String(text ?? '').replace(ODD_SPACES, ' ').matchAll(TAG_RE)];
     if (!all.length) return null;
     const [feeling, ...rest] = all[all.length - 1][1].split('|').map(x => x.trim());
     if (!feeling) return null;
-    return { feeling: feeling.slice(0, 80), cause: rest.join(' | ').slice(0, 140) };
+    const tag = { feeling: feeling.slice(0, 80), cause: rest.join(' | ').slice(0, 140) };
+    return lang && !tagOk(tag, lang) ? null : tag;
 }
 
 /** Текст без скрытых строк (для помощника и для отпечатка ответа) */
@@ -48,8 +51,9 @@ export function thinTagsText(prompt, rule) {
 }
 
 /** Правило для основной модели: коротко, чтобы и недумающие модели выполняли */
-export function tagRule(charName, userName) {
+export function tagRule(charName, userName, lang = 'ru', langSlip = false) {
+    const language = promptLanguage(lang);
     return `[Hidden line] Close every reply with one HTML comment the reader never sees:
 <!-- RL ${charName}'s feeling toward ${userName} now, 2-6 words | its cause, under 12 words -->
-Plain everyday words, as a friend would put it: no metaphors, no poetic wording. Name the feeling as it is (trust, tenderness, guilt, worry, hurt, attraction, jealousy, a wish to control); never romanticise it. Use the story's language. Nothing goes after it, and the story never refers to it.`;
+Plain everyday words, as a friend would put it: no metaphors, no poetic wording. Name the feeling as it is (trust, tenderness, guilt, worry, hurt, attraction, jealousy, a wish to control); never romanticise it. Write both the feeling and the cause in ${language} only, regardless of earlier comments. This language rule applies only to the hidden line. Keep the story in its own language.${langSlip ? ` Your last hidden line used the wrong language. Use ${language} for both values.` : ''} Nothing goes after it, and the story never refers to it.`;
 }

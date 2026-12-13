@@ -42,13 +42,19 @@ export const PORTRAIT = {
     soothe: 'Что возвращает равновесие',
     contexts: 'С кем он разный',
 };
+const PORTRAIT_EN = {
+    attach: 'Attachment', conflict: 'In conflict', defenses: 'Defenses', needs: 'What matters to him',
+    triggers: 'Sensitive topics', soothe: 'How he regains balance', contexts: 'How he varies by company',
+};
+const BASIS_EN = { card: 'from card', seen: 'observed', inference: 'inferred', manual: 'manual' };
 export const BASIS = { card: 'из карточки', seen: 'видно в РП', inference: 'вывод', manual: 'вручную' };
 export const SURE = { confirmed: 'подтверждено', tentative: 'предположительно' };
 const SHOWN = { shown: 'показано', inferred: 'выведено' };
 
-/** Темы доверия помощник иногда пишет по-английски — в окне и заметке они по-русски */
+/** Синонимы нужны только для поиска старой темы. Текст сохраняем на выбранном языке. */
 const TOPICS = { general: 'в целом', 'in general': 'в целом', overall: 'в целом', honesty: 'откровенность', openness: 'откровенность', promises: 'обещания', promise: 'обещания', fidelity: 'верность', loyalty: 'верность', decisions: 'решения', safety: 'безопасность', reliability: 'надёжность' };
-const topicOf = t => TOPICS[String(t || '').trim().toLowerCase()] || String(t || '').trim() || 'в целом';
+const topicOf = t => String(t || '').trim() || 'в целом';
+const topicKey = t => TOPICS[t.toLowerCase()] || t;
 
 const MAX = { emotions: 6, past: 8, trust: 4, motives: 4, unknown: 4, continuity: 3 };
 
@@ -76,14 +82,16 @@ export function init() {
     return { portrait: {}, emotions: [], past: [], load: null, trust: [], motives: [], unknown: [], continuity: [], doubts: {}, effect: null, seq: 0, mseq: 0 };
 }
 
+const optionalText = value => /^(unknown|none|same)$/i.test(value || '') ? '' : value || '';
+
 /** Состояние старого формата (сегодняшняя 0.5 до правок) → новый; недостающее — по умолчанию */
 export function normalize(m) {
     const mod = { ...init(), ...(m || {}) };
     const OLD_STAGE = { flared: 'arising', fresh: 'active', easing: 'easing', fading: 'easing' };
     mod.emotions = (mod.emotions || []).map(e => ({
-        id: e.id, name: unlabel(e.name), at: unlabel(e.at ?? e.about ?? ''), cause: phaseOf(e.cause) || basisOf(e.cause) ? '' : unlabel(e.cause ?? ''),
+        id: e.id, name: unlabel(e.name), at: optionalText(unlabel(e.at ?? e.about ?? '')), cause: phaseOf(e.cause) || basisOf(e.cause) ? '' : optionalText(unlabel(e.cause ?? '')),
         phase: PHASE[e.phase] ? e.phase : OLD_STAGE[e.stage] || 'active', basis: e.basis || 'shown',
-        change: e.change ?? e.helps ?? '', since: e.since, touched: e.touched,
+        change: optionalText(e.change ?? e.helps), since: e.since, touched: e.touched,
     }));
     if (mod.trust && !Array.isArray(mod.trust)) {
         const OLD = { trusting: 'доверяет', wary: 'насторожен', checking: 'проверяет', closed: 'закрылся', rebuilding: 'восстанавливается' };
@@ -113,7 +121,7 @@ export function portraitOf(mod, pins = {}) {
     return out;
 }
 const low = t => (t && /^[А-ЯЁ][а-яё]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
-const textOf = (k, p) => (k === 'attach' ? [p.style && p.style !== 'unknown' ? ATTACH[p.style]?.label : 'не определено', low(p.how)].filter(Boolean).join(': ') : p.text);
+const textOf = (k, p, en) => (k === 'attach' ? [(ATTACH[p.style] || ATTACH.unknown)[en ? 'en' : 'label'], low(p.how)].filter(Boolean).join(': ') : p.text);
 
 // #endregion
 
@@ -179,7 +187,7 @@ ${portraitTask}
 
 State — only what changed; write "same" if nothing did:
 emotion: <new or e#> | <feeling> | <toward whom or what> | <the cause that keeps it going> | <arising / active / easing / resolved> | <shown / inferred> | <what could change it: conditions, not orders to {{user}}; or unknown>
-trust: <topic in the story's language: в целом / откровенность / обещания / верность / решения…> | <how it stands, in words; none removes it> | <shown / inferred>
+trust: <short topic in the requested language> | <how it stands, in words; none removes it> | <shown / inferred>
 load: <what weighs on him or restores him now; none if nothing> | <seen / card>
 motive: <new or m#> | <what he needs or wants> | <what pulls against it, or none> | <t# of a decided open item it serves, or none>   ("motive: m# | none" removes it)
 unknown: <what is not established or what he does not know that matters now> (0-3 lines; the lines replace the list; "unknown: none" clears it)
@@ -191,7 +199,9 @@ effect: <one plain sentence for the player: what has changed in him that will ma
 
 // #region Применение ответа
 
-export function apply({ state, mod: m, lines, first, pins = {} }) {
+export function apply({ state, mod: m, lines, first, pins = {}, lang = 'ru' }) {
+    const en = lang === 'en';
+    const titles = en ? PORTRAIT_EN : PORTRAIT;
     const mod = normalize(m);
     Object.assign(m, mod);
     for (const k of ['behave', 'helps', 'weighs']) delete m[k];
@@ -212,20 +222,20 @@ export function apply({ state, mod: m, lines, first, pins = {} }) {
             if (k === 'attach') {
                 const style = word(p[0], ATTACH) || 'unknown';
                 m.portrait.attach = { style, how: short(p[1] || was?.how || '', 260), basis, sure };
-                if (!first && was && was.style !== style) notes.push({ type: 'psy', sign: 0, text: `Привязанность: ${ATTACH[style].label}` });
+                if (!first && was && was.style !== style) notes.push({ type: 'psy', sign: 0, text: `${titles.attach}: ${ATTACH[style][en ? 'en' : 'label']}` });
             } else if (cleared(p[0]) || /^unknown$/i.test(p[0])) {
                 if (!was) continue;
                 delete m.portrait[k];
             } else {
                 if (was && similar(was.text, p[0])) { was.basis = basis; was.sure = sure; continue; }
                 m.portrait[k] = { text: short(p[0], 260), basis, sure };
-                if (!first) notes.push({ type: 'psy', sign: 0, text: `${PORTRAIT[k]}: ${short(p[0], 120)}` });
+                if (!first) notes.push({ type: 'psy', sign: 0, text: `${titles[k]}: ${short(p[0], 120)}` });
             }
             continue;
         }
         if (k === 'doubt') {
             const key = word(p[0], PORTRAIT) || Object.keys(PORTRAIT).find(x => p[0]?.toLowerCase().includes(x));
-            if (key && p[1]) { m.doubts[key] = { text: short(p[1], 200), turn }; notes.push({ type: 'psy-doubt', sign: 0, text: `Сцена расходится с ручной правкой «${PORTRAIT[key]}»: ${short(p[1], 140)}` }); }
+            if (key && p[1]) { m.doubts[key] = { text: short(p[1], 200), turn }; notes.push({ type: 'psy-doubt', sign: 0, text: `${en ? 'Scene contradicts pinned note' : 'Сцена расходится с ручной правкой'} «${titles[key]}»: ${short(p[1], 140)}` }); }
             continue;
         }
         if (k === 'emotion') {
@@ -236,13 +246,13 @@ export function apply({ state, mod: m, lines, first, pins = {} }) {
             const phase = rest.map(phaseOf).find(Boolean) || null;
             const basisWord = rest.find(basisOf) || '';
             const plain = rest.filter(x => !phaseOf(x) && !basisOf(x));
-            const [name, at, cause, change] = [plain[0], plain[1], plain[2], plain.slice(3).join(' | ')];
+            const [name, at, cause, change] = [plain[0], plain[1], plain[2], plain.slice(3).join(' | ')].map(optionalText);
             let item = id ? m.emotions.find(e => e.id === id) : m.emotions.find(e => similar(`${e.name} ${e.at}`, `${name} ${at}`));
             if (phase === 'resolved') {
                 if (item) {
                     m.emotions = m.emotions.filter(e => e !== item);
                     m.past = [...m.past, { ...item, phase: 'resolved', how: short(cause || '', 160), endTurn: turn }].slice(-MAX.past);
-                    notes.push({ type: 'psy', sign: POSITIVE.test(item.name) ? -1 : 1, text: `Разрешилось: ${item.name}${item.at ? ` (${item.at})` : ''}` });
+                    notes.push({ type: 'psy', sign: POSITIVE.test(item.name) ? -1 : 1, text: `${en ? 'Resolved' : 'Разрешилось'}: ${item.name}${item.at ? ` (${item.at})` : ''}` });
                 }
                 continue;
             }
@@ -259,27 +269,27 @@ export function apply({ state, mod: m, lines, first, pins = {} }) {
                 if (at) item.at = short(at, 120);
                 if (cause) item.cause = short(cause, 200);       // причина не теряется: пусто — остаётся прежняя
                 if (basisWord) item.basis = basis;
-                if (change && !/^unknown$/i.test(change)) item.change = short(change, 200);
-                if (before !== item.phase) notes.push({ type: 'psy', sign: item.phase === 'easing' ? 1 : item.phase === 'arising' ? -1 : 0, text: `${cap(item.name)}: ${PHASE[item.phase].label}${item.at ? ` (${item.at})` : ''}` });
+                if (change) item.change = short(change, 200);
+                if (before !== item.phase) notes.push({ type: 'psy', sign: item.phase === 'easing' ? 1 : item.phase === 'arising' ? -1 : 0, text: `${cap(item.name)}: ${PHASE[item.phase][en ? 'en' : 'label']}${item.at ? ` (${item.at})` : ''}` });
             }
             item.touched = turn;
             continue;
         }
         if (k === 'trust') {
             const topic = short(topicOf(p[0]), 40);
-            const i = m.trust.findIndex(t => similar(t.topic, topic));
-            if (!p[1] || cleared(p[1])) { if (i >= 0) { m.trust.splice(i, 1); notes.push({ type: 'psy', sign: 0, text: `Доверие (${topic}): больше не вопрос` }); } continue; }
+            const i = m.trust.findIndex(t => similar(topicKey(t.topic), topicKey(topic)));
+            if (!p[1] || cleared(p[1])) { if (i >= 0) { m.trust.splice(i, 1); notes.push({ type: 'psy', sign: 0, text: en ? `Trust (${topic}) is no longer an issue` : `Доверие (${topic}): больше не вопрос` }); } continue; }
             const item = { topic, text: short(p[1], 200), basis: word(p[2], SHOWN) || 'inferred' };
             if (i >= 0 && similar(m.trust[i].text, item.text)) continue;
             if (i >= 0) m.trust[i] = item; else m.trust.push(item);
-            if (!first) notes.push({ type: 'psy-trust', sign: 0, text: `Доверие (${topic}): ${item.text}` });
+            if (!first) notes.push({ type: 'psy-trust', sign: 0, text: `${en ? 'Trust' : 'Доверие'} (${topic}): ${item.text}` });
             continue;
         }
         if (k === 'load') {
-            if (cleared(p[0])) { if (m.load) notes.push({ type: 'psy', sign: 1, text: 'Нагрузка спала' }); m.load = null; continue; }
+            if (cleared(p[0])) { if (m.load) notes.push({ type: 'psy', sign: 1, text: en ? 'Pressure eased' : 'Нагрузка спала' }); m.load = null; continue; }
             if (m.load && similar(m.load.text, p[0])) continue;
             m.load = { text: short(p[0], 200), basis: /card/i.test(p[1] || '') ? 'card' : 'seen' };
-            if (!first) notes.push({ type: 'psy', sign: 0, text: `Нагрузка: ${m.load.text}` });
+            if (!first) notes.push({ type: 'psy', sign: 0, text: `${en ? 'Pressure' : 'Нагрузка'}: ${m.load.text}` });
             continue;
         }
         if (k === 'motive') {
@@ -287,16 +297,16 @@ export function apply({ state, mod: m, lines, first, pins = {} }) {
             const rest = id || /^new$/i.test(p[0]) ? p.slice(1) : p;
             const [want, against, open] = rest;
             const i = id ? m.motives.findIndex(x => x.id === id) : m.motives.findIndex(x => similar(x.want, want));
-            if (!want || cleared(want)) { if (i >= 0) { notes.push({ type: 'psy', sign: 0, text: `Больше не тянет: ${m.motives[i].want}` }); m.motives.splice(i, 1); } continue; }
+            if (!want || cleared(want)) { if (i >= 0) { notes.push({ type: 'psy', sign: 0, text: `${en ? 'No longer wants' : 'Больше не тянет'}: ${m.motives[i].want}` }); m.motives.splice(i, 1); } continue; }
             const link = String(open || '').match(/t\s*\d+/i)?.[0]?.replace(/\s/g, '') || '';
             const item = { want: short(want, 160), against: against && !cleared(against) ? short(against, 160) : '', open: link };
             if (i >= 0) {
                 const was = m.motives[i];
-                if (!similar(was.against || '', item.against) && item.against) notes.push({ type: 'psy', sign: 0, text: `Противоречие: ${item.want} — мешает ${item.against}` });
+                if (!similar(was.against || '', item.against) && item.against) notes.push({ type: 'psy', sign: 0, text: `${en ? 'Conflict' : 'Противоречие'}: ${item.want} — ${en ? 'obstacle:' : 'мешает'} ${item.against}` });
                 m.motives[i] = { ...was, ...item };
             } else {
                 m.motives.push({ id: `m${++m.mseq}`, ...item });
-                if (!first) notes.push({ type: 'psy', sign: 0, text: `Хочет: ${item.want}${item.against ? ` — мешает ${item.against}` : ''}` });
+                if (!first) notes.push({ type: 'psy', sign: 0, text: `${en ? 'Wants' : 'Хочет'}: ${item.want}${item.against ? ` — ${en ? 'obstacle:' : 'мешает'} ${item.against}` : ''}` });
             }
             continue;
         }
@@ -310,7 +320,7 @@ export function apply({ state, mod: m, lines, first, pins = {} }) {
     if (continuity) {
         const was = m.continuity.join(' ');
         m.continuity = continuity.slice(0, MAX.continuity);
-        if (!first && m.continuity.join(' ') !== was && m.continuity.length) notes.push({ type: 'psy-cont', sign: 0, text: `Рамки для следующих ответов: ${m.continuity.join('; ')}` });
+        if (!first && m.continuity.join(' ') !== was && m.continuity.length) notes.push({ type: 'psy-cont', sign: 0, text: `${en ? 'Keep in mind' : 'Рамки для следующих ответов'}: ${m.continuity.join('; ')}` });
     }
     // лишнее — в прошлое, а не в никуда: чувства, которых давно не касались
     if (m.emotions.length > MAX.emotions) {
@@ -377,61 +387,64 @@ export function inject({ state, mod: m, pins = {} }) {
 
 // #region Окно: панель с правкой портрета
 
-export function panel({ state, mod: m, pins = {} }) {
+export function panel({ state, mod: m, pins = {}, lang = 'ru' }) {
+    const en = lang === 'en';
+    const t = (ru, english) => en ? english : ru;
+    const titles = en ? PORTRAIT_EN : PORTRAIT;
     const mod = normalize(m);
-    if (!state?.ready) return { title: 'Психология', icon: 'fa-brain', html: '<div class="am-mod-p am-mod-empty">Появится после первого чтения</div>' };
+    if (!state?.ready) return { title: t('Психология', 'Psychology'), icon: 'fa-brain', html: `<div class="am-mod-p am-mod-empty">${t('Появится после первого чтения', 'Available after the first reading')}</div>` };
     const portrait = portraitOf(mod, pins);
     const row = (label, html) => (html ? `<div class="am-row"><span>${label}</span><div>${html}</div></div>` : '');
     const chip = (text, cls = '') => `<span class="am-psy-chip ${cls}">${esc(text)}</span>`;
     const label = t => `<div class="am-now-label am-now-label-2">${t}</div>`;
 
-    const effect = mod.effect && mod.effect.turn === state.turn ? `<div class="am-mod-p am-psy-effect">${icon('fa-wand-magic-sparkles')}${esc(cap(mod.effect.text))}${mod.effect.why ? `<small> Почему: ${esc(mod.effect.why)}</small>` : ''}</div>` : '';
+    const effect = mod.effect && mod.effect.turn === state.turn ? `<div class="am-mod-p am-psy-effect">${icon('fa-wand-magic-sparkles')}${esc(cap(mod.effect.text))}${mod.effect.why ? `<small> ${t('Почему', 'Why')}: ${esc(mod.effect.why)}</small>` : ''}</div>` : '';
     const cont = mod.continuity.length
         ? `<ul class="am-mod-list am-psy-cont">${mod.continuity.map(c => `<li>${esc(cap(c))}</li>`).join('')}</ul>`
-        : '<div class="am-mod-p am-mod-empty">Ничего особенного: обычная сцена</div>';
+        : `<div class="am-mod-p am-mod-empty">${t('Ничего особенного: обычная сцена', 'An ordinary scene')}</div>`;
 
     const emotions = mod.emotions.map(e => `<div class="am-psy-emo">
-        <div><b>${esc(cap(e.name))}</b>${e.at ? ` — ${esc(e.at)}` : ''}${chip(PHASE[e.phase].label, `am-ph-${e.phase}`)}${e.basis === 'inferred' ? chip('выведено', 'am-psy-guess') : ''}</div>
-        ${e.cause ? `<small>Почему держится: ${esc(e.cause)}</small>` : ''}
-        ${e.change ? `<small>Что изменило бы: ${esc(e.change)}</small>` : ''}
+        <div><b>${esc(cap(e.name))}</b>${e.at ? ` — ${esc(e.at)}` : ''}${chip(PHASE[e.phase][en ? 'en' : 'label'], `am-ph-${e.phase}`)}${e.basis === 'inferred' ? chip(t('выведено', 'inferred'), 'am-psy-guess') : ''}</div>
+        ${e.cause ? `<small>${t('Почему держится', 'What sustains it')}: ${esc(e.cause)}</small>` : ''}
+        ${e.change ? `<small>${t('Что изменило бы', 'What could change it')}: ${esc(e.change)}</small>` : ''}
     </div>`).join('');
 
-    const trust = mod.trust.map(t => row(`Доверие · ${esc(t.topic)}`, `${esc(cap(t.text))}${t.basis === 'inferred' ? chip('выведено', 'am-psy-guess') : ''}`)).join('');
-    const motives = mod.motives.map(x => `<div class="am-psy-motive"><b>${esc(cap(x.want))}</b>${x.against ? `<small>Мешает: ${esc(x.against)}</small>` : ''}${x.open ? chip(x.open, 'am-psy-link') : ''}</div>`).join('');
+    const trust = mod.trust.map(item => row(`${t('Доверие', 'Trust')} · ${esc(item.topic)}`, `${esc(cap(item.text))}${item.basis === 'inferred' ? chip(t('выведено', 'inferred'), 'am-psy-guess') : ''}`)).join('');
+    const motives = mod.motives.map(x => `<div class="am-psy-motive"><b>${esc(cap(x.want))}</b>${x.against ? `<small>${t('Мешает', 'Obstacle')}: ${esc(x.against)}</small>` : ''}${x.open ? chip(x.open, 'am-psy-link') : ''}</div>`).join('');
     const unknown = mod.unknown.length ? `<ul class="am-mod-list am-psy-unknown">${mod.unknown.map(u => `<li>${esc(cap(u))}</li>`).join('')}</ul>` : '';
 
-    const portraitRows = Object.entries(PORTRAIT).map(([k, name]) => {
+    const portraitRows = Object.entries(titles).map(([k, name]) => {
         const p = portrait[k];
         if (!p || (k !== 'attach' && !p.text)) return '';
-        const doubt = mod.doubts?.[k] && p.pinned ? `<small class="am-psy-doubt">${icon('fa-circle-exclamation')}Сцена расходится: ${esc(mod.doubts[k].text)}</small>` : '';
+        const doubt = mod.doubts?.[k] && p.pinned ? `<small class="am-psy-doubt">${icon('fa-circle-exclamation')}${t('Сцена расходится', 'Scene contradicts this')}: ${esc(mod.doubts[k].text)}</small>` : '';
         const tools = p.pinned ? `<span class="am-psy-tools">
-            <button type="button" class="am-link" data-rl-act="psychology:unpin" data-key="${k}" title="Оставить текст, но разрешить помощнику уточнять">${icon('fa-thumbtack-slash')}Снять закрепление</button>
-            <button type="button" class="am-link" data-rl-act="psychology:auto" data-key="${k}" title="Убрать ручной текст и вернуть вывод помощника">${icon('fa-rotate-left')}Вернуть автоанализ</button></span>` : '';
-        return row(name, `${p.pinned ? icon('fa-thumbtack') : ''}${esc(cap(textOf(k, p)))}${chip(BASIS[p.basis] || '')}${p.sure === 'tentative' ? chip('предположительно', 'am-psy-guess') : ''}${doubt}${tools}`);
+            <button type="button" class="am-link" data-rl-act="psychology:unpin" data-key="${k}" title="${t('Оставить текст, но разрешить помощнику уточнять', 'Keep the text and allow updates')}">${icon('fa-thumbtack-slash')}${t('Снять закрепление', 'Unpin')}</button>
+            <button type="button" class="am-link" data-rl-act="psychology:auto" data-key="${k}" title="${t('Убрать ручной текст и вернуть вывод помощника', 'Restore the helper’s assessment')}">${icon('fa-rotate-left')}${t('Вернуть автоанализ', 'Restore analysis')}</button></span>` : '';
+        return row(name, `${p.pinned ? icon('fa-thumbtack') : ''}${esc(cap(textOf(k, p, en)))}${chip((en ? BASIS_EN : BASIS)[p.basis] || '')}${p.sure === 'tentative' ? chip(t('предположительно', 'tentative'), 'am-psy-guess') : ''}${doubt}${tools}`);
     }).join('');
 
     const field = (k, name, value, tall = false) => `<label class="am-psy-field"><span>${name}</span><textarea name="${k}" rows="${tall ? 3 : 2}">${esc(value || '')}</textarea></label>`;
     const a = portrait.attach || {};
-    const edit = `<details class="am-psy-edit"><summary>${icon('fa-pen')}Поправить портрет</summary>
-        <label class="am-psy-field"><span>Привязанность</span><select name="style" class="am-select">${Object.entries(ATTACH).map(([id, x]) => `<option value="${id}"${(a.style || 'unknown') === id ? ' selected' : ''}>${x.label}</option>`).join('')}</select></label>
-        ${field('how', 'Как проявляется у него', a.how, true)}
-        ${Object.entries(PORTRAIT).filter(([k]) => k !== 'attach').map(([k, name]) => field(k, name, portrait[k]?.text)).join('')}
-        <div class="am-psy-note">Изменённые пункты закрепляются в этом чате: помощник их не перезаписывает, свайпы и перегенерации их не трогают. Тип — склонность, а не сценарий.</div>
+    const edit = `<details class="am-psy-edit"><summary>${icon('fa-pen')}${t('Поправить портрет', 'Edit portrait')}</summary>
+        <label class="am-psy-field"><span>${t('Привязанность', 'Attachment')}</span><select name="style" class="am-select">${Object.entries(ATTACH).map(([id, x]) => `<option value="${id}"${(a.style || 'unknown') === id ? ' selected' : ''}>${t(x.label, x.en)}</option>`).join('')}</select></label>
+        ${field('how', t('Как проявляется у него', 'How this shows up'), a.how, true)}
+        ${Object.entries(titles).filter(([k]) => k !== 'attach').map(([k, name]) => field(k, name, portrait[k]?.text)).join('')}
+        <div class="am-psy-note">${t('Изменённые пункты закрепляются в этом чате: помощник их не перезаписывает, свайпы и перегенерации их не трогают. Тип — склонность, а не сценарий.', 'Edits stay pinned in this chat across swipes, regenerations and helper updates. The style describes a tendency.')}</div>
         <div class="am-psy-actions">
-            <button type="button" class="am-secondary" data-rl-act="psychology:save">${icon('fa-check')}Сохранить</button>
-            <button type="button" class="am-secondary am-quiet" data-rl-act="psychology:reset">${icon('fa-rotate-left')}Вернуть всё помощнику</button>
+            <button type="button" class="am-secondary" data-rl-act="psychology:save">${icon('fa-check')}${t('Сохранить', 'Save')}</button>
+            <button type="button" class="am-secondary am-quiet" data-rl-act="psychology:reset">${icon('fa-rotate-left')}${t('Вернуть всё помощнику', 'Reset all edits')}</button>
         </div>
     </details>`;
 
     return {
-        title: 'Психология',
+        title: t('Психология', 'Psychology'),
         icon: 'fa-brain',
-        html: `<div class="am-now-label">Влияние на ролевую</div>${effect}${cont}
-            ${emotions ? `${label('Что с ним сейчас')}${emotions}` : ''}
-            ${mod.load ? row('Нагрузка', esc(cap(mod.load.text))) : ''}${trust}
-            ${motives ? `${label('Чего хочет и что мешает')}${motives}` : ''}
-            ${unknown ? `${label('Не установлено')}${unknown}` : ''}
-            ${portraitRows ? `${label('Портрет')}${portraitRows}` : ''}
+        html: `<div class="am-now-label">${t('Влияние на ролевую', 'Impact on the story')}</div>${effect}${cont}
+            ${emotions ? `${label(t('Что с ним сейчас', 'How he feels now'))}${emotions}` : ''}
+            ${mod.load ? row(t('Нагрузка', 'Pressure'), esc(cap(mod.load.text))) : ''}${trust}
+            ${motives ? `${label(t('Чего хочет и что мешает', 'Wishes and obstacles'))}${motives}` : ''}
+            ${unknown ? `${label(t('Не установлено', 'Not established'))}${unknown}` : ''}
+            ${portraitRows ? `${label(t('Портрет', 'Portrait'))}${portraitRows}` : ''}
             ${edit}`,
     };
 }

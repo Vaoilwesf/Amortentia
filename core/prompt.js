@@ -3,9 +3,10 @@
  *   buildInject — скрытая заметка для основной модели: кто они друг другу, что он чувствует и хочет,
  *                 что показала она, живое незавершённое, слабые места, правило инициативы;
  *   buildHelperMessages — задание помощнику: прежняя память + новые сообщения → только то, что изменилось.
- * Обёртка по-английски, содержание памяти — на языке истории. Чистые функции: имена и источники приходят снаружи.
+ * Обёртка по-английски, новые заметки — на выбранном языке. Чистые функции: имена и источники приходят снаружи.
  */
 import { BASIS, KINDS, SHIFTS, TRAITS, covers, liveOpen, recentClosed, soreSpots } from './engine.js';
+import { promptLanguage } from './language.js';
 
 /** Что последним ушло основной модели — для подробного журнала */
 const sent = { state: '', rule: '' };
@@ -77,8 +78,8 @@ export function buildInject(state, char, user, modLines = [], stale = {}) {
 
 // #region Помощник
 
-/** Как писать по-русски — одно правило для ядра и модулей, под любые модели */
-const STYLE = (char, user) => `How to write every note (in the story's language):
+/** Как писать заметки — одно правило для ядра и модулей, под любые модели */
+const STYLE = language => `How to write every note (in ${language}):
 - Plain everyday words, the way a perceptive friend would say it: short, concrete, easy to read. No metaphors, no poetic or bookish wording, no weather, fire or nature imagery.
 - Name feelings and behaviour as they are. Unhealthy things are named plainly and kept apart: jealousy is not control, fear of losing her is not possessiveness, control is not care, coercion or violence is not passion. Do not romanticise them and do not lecture.
 - A value never repeats its field's name or root (no "dynamic: dynamic…", no "closeness: close").
@@ -195,9 +196,12 @@ Kinds of open items: ${KIND_IDS}. Kinds of traits: ${TRAIT_IDS}. Basis: ${BASIS_
  * @param {number} o.span сколько ответов охватывает чтение
  * @param {{feeling,cause}[]} o.notes скрытые строки основной модели за эти ответы, по порядку
  * @param {{section,task}[]} o.tasks задания модулей
+ * @param {'ru'|'en'} [o.lang] язык текста для игрока
+ * @param {boolean} [o.langSlip] напомнить о языке после ошибки
  */
-export function buildHelperMessages({ state, first, full = first, span = 1, sources, notes = [], tasks = [], time = '', char, user }) {
-    const system = `You are the relationship keeper for a roleplay between ${char} (the character, he) and ${user} (the user's persona, she). You observe and remember; you never write the story. You reply only with the sections the task asks for: "key: value" lines, notes in the story's language, keys, kinds and ids in English.`;
+export function buildHelperMessages({ state, first, full = first, span = 1, sources, notes = [], tasks = [], time = '', char, user, lang = 'ru', langSlip = false }) {
+    const language = promptLanguage(lang);
+    const system = `You are the relationship keeper for a roleplay between ${char} (the character, he) and ${user} (the user's persona, she). You observe and remember; you never write the story. You reply only with the sections the task asks for: "key: value" lines, all free text in ${language} only, including module notes. Keep headers, keys, kinds, ids, fixed choices and control words (same, none, unknown) in English. The language of the story, card, previous notes or examples never changes this choice.`;
 
     const material = [
         full ? `<card name="${char}">\n${sources.card || '—'}\n</card>` : '',
@@ -216,11 +220,14 @@ export function buildHelperMessages({ state, first, full = first, span = 1, sour
 
     const task = [
         scope,
+        langSlip ? `Your previous notes used the wrong language. Write all free text in ${language} this time.` : '',
+        state?.ready && (state.lang !== lang || langSlip) ? `Exception to the changed-lines rule: restate current status, dynamic, summary, outlook, feelings and shown behaviour in ${language}, even if unchanged. Keep existing facts and ids intact. Do not duplicate open items.` : '',
         HONESTY(char, user),
-        STYLE(char, user),
+        STYLE(language),
         'Reply with these sections and nothing else:',
         format(first, char, user),
         ...tasks.map(t => `[${t.section}]\n${names(t.task.trim(), char, user)}\n[/${t.section}]`),
+        `Check every free-text value, including feelings, causes and trust topics: ${language} only. Keep the requested format.`,
     ].filter(Boolean).join('\n\n');
 
     return [
