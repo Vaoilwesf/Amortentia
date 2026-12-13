@@ -6,8 +6,15 @@
  * Профиль: «auto» — тот, что сейчас выбран в Connection Manager; если профилей нет — текущее подключение
  * таверны напрямую (generateRaw). Выбранный, но удалённый профиль — ошибка, а не тихий переход на другую модель.
  */
+import { printOf } from './store.js';
 import { ctx } from './const.js';
 import { log, logEvent } from './log.js';
+
+export const redactChoices = s => s?.replace(/^(.*?\bchoice\s*[:=])([^\r\n]*)/gim, (_, head, row) => {
+    const parts = row.split('|').map(v => v.trim());
+    const ref = /^m\d+$/.test(parts[2]) ? parts[2] : '?';
+    return head + ' ' + ref + ' [' + parts.length + ' fields, excerpt hidden]';
+});
 
 let shared = null;
 async function service() {
@@ -126,7 +133,7 @@ export function sourcesHash(src) {
  * Карточка, персона, сработавшие записи лорбука и последние сообщения до upTo включительно.
  * newFrom — сообщения после этого номера помечаются [NEW]: помощник судит только их, остальное — контекст.
  */
-export async function gatherSources(upTo, depth = 10, newFrom = null, { full = true } = {}) {
+export async function gatherSources(upTo, depth = 10, newFrom = null, { full = true, types = false } = {}) {
     const c = ctx();
     const sub = t => { try { return c?.substituteParams ? c.substituteParams(t) : t; } catch (e) { return t; } };
     let fields = {};
@@ -144,12 +151,32 @@ export async function gatherSources(upTo, depth = 10, newFrom = null, { full = t
     const narr = m => m.extra?.type === 'narrator';      // конспекты других расширений, /sys — контекст, но не события
     const msgs = c.chat.slice(0, upTo + 1).map((m, i) => (m && m.mes && (!m.is_system || isNew(i)) ? { ...m, i, mes: storyText(m.mes) } : null)).filter(m => m && m.mes).slice(-depth);
     const parts = [];
+    const evidence = new Map();
+    const firstUser = types ? c.chat.findIndex(m => m?.is_user && !m.is_system) : -1;
+    const encode = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('[NEW]', '&#91;NEW]');
     let total = 0;
     for (let k = msgs.length - 1; k >= 0; k--) {
         const fresh = isNew(msgs[k].i) && !narr(msgs[k]);
-        const body = fresh ? cutMiddle(msgs[k].mes, LIMIT.fresh) : cut(msgs[k].mes, LIMIT.msg);
-        const line = `${fresh ? '[NEW] ' : ''}${msgs[k].name || (msgs[k].is_user ? 'User' : 'Character')}: ${body}`;
-        if (!fresh && total + line.length > depth * LIMIT.perMsg && parts.length) break;
+        const latest = types && k >= msgs.length - 2;
+        const body = fresh || latest ? cutMiddle(msgs[k].mes, LIMIT.fresh) : cut(msgs[k].mes, LIMIT.msg);
+        const m = msgs[k];
+        const speaker = m.name || (m.is_user ? 'User' : 'Character');
+        let line = `${fresh ? '[NEW] ' : ''}${speaker}: ${body}`;
+        if (types) {
+            const id = 'm' + m.i;
+            const actor = m.is_user ? 'user' : 'char';
+            const print = printOf(c.chat[m.i].mes);
+            const swipe = m.swipe_id ?? 0;
+            const cue = m.extra?.amortentiaCue?.[swipe + ':' + print] || '';
+            const clipped = body !== clean(m.mes);
+            const eligible = firstUser >= 0 && m.i >= firstUser && !m.is_system && !narr(m)
+                && !/\((?:out of character|ooc|оос)\s*[:|]/i.test(body);
+            const source = { id, actor, print, swipe, cue, eligible, fresh, body, clipped, index: m.i };
+            line = `${fresh ? '[NEW] ' : ''}<source id="${id}" actor="${actor}" eligible="${eligible}" clipped="${clipped}">${encode(speaker)}: ${encode(body)}</source>`;
+            if (!fresh && !latest && total + line.length > depth * LIMIT.perMsg && parts.length) break;
+            evidence.set(id, source);
+        }
+        if (!fresh && !latest && total + line.length > depth * LIMIT.perMsg && parts.length) break;
         parts.unshift(line);
         total += line.length;
         report.story++;
@@ -168,7 +195,7 @@ export async function gatherSources(upTo, depth = 10, newFrom = null, { full = t
         }
     } catch (e) { lore = ''; }
 
-    return { card, persona, lore, story: parts.join('\n\n'), report };
+    return { card, persona, lore, evidence, story: parts.join('\n\n'), report };
 }
 
 /** Источники одной строкой: что прочитано, что обрезано */
@@ -274,12 +301,12 @@ export async function sendSide(profile, messages, signal, maxTokens = 4000, { so
             const ms = Date.now() - t;
             const thoughts = r.reasoning ? ` · размышления ${r.reasoning.length} знаков` : '';
             if (meaningful(r.text)) {
-                logEvent('response', source, `${(ms / 1000).toFixed(1)} с · ${r.text.length} знаков${thoughts}${nth > 1 ? ` · со ${nth}-й попытки` : ''}`, r.text);
+                logEvent('response', source, `${(ms / 1000).toFixed(1)} с · ${r.text.length} знаков${thoughts}${nth > 1 ? ` · со ${nth}-й попытки` : ''}`, redactChoices(r.text));
                 return r.text;
             }
             const fromThoughts = blocksFrom(r.reasoning);
             if (fromThoughts) {
-                logEvent('warn', source, `${(ms / 1000).toFixed(1)} с · ответ остался в размышлениях модели — беру его оттуда`, fromThoughts);
+                logEvent('warn', source, `${(ms / 1000).toFixed(1)} с · ответ остался в размышлениях модели — беру его оттуда`, redactChoices(fromThoughts));
                 return fromThoughts;
             }
             return { empty: true, ms, reasoning: r.reasoning };
@@ -292,11 +319,11 @@ export async function sendSide(profile, messages, signal, maxTokens = 4000, { so
     let r = await attempt(withNote(messages, BRIEF), Math.max(maxTokens, MIN_TOKENS), 1);
     if (typeof r === 'string') return r;
     if (signal?.aborted) throw new Error('запрос отменён');
-    log.warn(`${(r.ms / 1000).toFixed(1)} с · пустой ответ${r.reasoning ? ` (модель только размышляла: ${r.reasoning.length} знаков)` : ''} — повторяю с лимитом ${RETRY_TOKENS}`, source, r.reasoning || undefined);
+    log.warn(`${(r.ms / 1000).toFixed(1)} с · пустой ответ${r.reasoning ? ` (модель только размышляла: ${r.reasoning.length} знаков)` : ''} — повторяю с лимитом ${RETRY_TOKENS}`, source, redactChoices(r.reasoning) || undefined);
     r = await attempt(withNote(messages, `${BRIEF}\n${BRIEF_HARD}`), RETRY_TOKENS, 2);
     if (typeof r === 'string') return r;
     const why = r.reasoning ? 'модель потратила весь лимит на рассуждения и не ответила' : 'пустой ответ модели';
-    log.error(`${((Date.now() - t0) / 1000).toFixed(1)} с · ${why}`, source, r.reasoning || undefined);
+    log.error(`${((Date.now() - t0) / 1000).toFixed(1)} с · ${why}`, source, redactChoices(r.reasoning) || undefined);
     throw new Error(why);
 }
 

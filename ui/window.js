@@ -88,7 +88,9 @@ function render(resetScroll = false) {
         // раскрытые панели модулей переживают перерисовку
         const shown = body.querySelectorAll('[data-mod-panel]');
         if (shown.length) win.open = new Set([...shown].filter(d => d.open).map(d => d.dataset.modPanel));
+        const expanded = new Set([...body.querySelectorAll('details[data-am-person][open]')].map(el => el.dataset.amPerson));
         body.innerHTML = v ? windowHtml(v.state, v.st, who(), win.open) : emptyHtml(!!ctx().groupId);
+        for (const el of body.querySelectorAll('details[data-am-person]')) el.open = expanded.has(el.dataset.amPerson);
         win.built = 'rel';
     }
     if (resetScroll) body.scrollTop = 0;
@@ -198,6 +200,13 @@ export function openWindow(tab = 'rel') {
     });
     root.addEventListener('click', e => {
         const t = e.target.closest('.am-tab');
+        const jump = e.target.closest('[data-am-source]');
+        if (jump && /^\d+$/.test(jump.dataset.amSource)) {
+            const msg = document.querySelector('#chat .mes[mesid="' + jump.dataset.amSource + '"]');
+            if (msg) { close(); msg.scrollIntoView({ block: 'center' }); }
+            else jump.textContent = settings().lang === 'en' ? 'Load earlier messages in chat' : 'Загрузи ранние сообщения в чате';
+            return;
+        }
         const a = e.target.closest('[data-am]');
         if (t) { win.tab = t.dataset.tab; render(true); return; }
         if (!a) return;

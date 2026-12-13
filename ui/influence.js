@@ -31,6 +31,7 @@ function lookOf(state, list) {
 export function watchInfluence(openWindow) {
     onReadDone(({ index, state, error }) => {
         const mode = settings().notify;
+        const en = settings().lang === 'en';
         if (error) {
             if (mode === 'off') return;
             const hint = hintFor(error);
@@ -53,18 +54,19 @@ export function watchInfluence(openWindow) {
         // главное — как Амортенция меняет его поведение сейчас: одно предложение и почему
         if (effect) {
             const extra = shown.slice(0, mode === 'all' ? 2 : 1).map(c => cut(c.text, 160));
-            toast({ title: `${TITLE} · влияние`, lines: [effect.text, ...extra], why: effect.why ? `Почему: ${effect.why}` : '', icon: 'fa-brain', tone: lookOf(state, shown).tone === 'down' || effect.sign < 0 ? 'down' : 'accent', time: 10000, onOpen: () => openWindow() });
+            toast({ title: `${TITLE} · ${en ? 'impact' : 'влияние'}`, lines: [effect.text, ...extra], why: effect.why ? `${en ? 'Why' : 'Почему'}: ${effect.why}` : '', icon: 'fa-brain', tone: lookOf(state, shown).tone === 'down' || effect.sign < 0 ? 'down' : 'accent', time: 10000, onOpen: () => openWindow() });
             return;
         }
         // «все»: даже без новых пунктов показываем, что обновилось в заметке (чувства, что происходит)
-        if (mode === 'all' && !shown.length && last.updated?.length) shown.push({ type: 'updated', text: `Обновлено: ${last.updated.join(', ')}` });
+        if (mode === 'all' && !shown.length && last.updated?.length) shown.push({ type: 'updated', text: `${en ? 'Updated' : 'Обновлено'}: ${last.updated.join(', ')}` });
         if (!shown.length && !(moved && mode === 'all')) return;
 
         const shift = SHIFTS[state.rel.shift];
-        const head = last.first ? 'прочитал историю' : moved ? shift.label : 'изменилось';
+        const direction = en ? shift.en : shift.label;
+        const head = last.first ? (en ? 'first reading' : 'прочитал историю') : moved ? direction : (en ? 'changes' : 'изменилось');
         const lines = shown.slice(0, 3).map(c => cut(c.text, 160));
-        if (shown.length > 3) lines[2] = `${cut(shown[2].text, 100)} · и ещё ${shown.length - 3}`;
-        if (!lines.length) lines.push(`${shortName(ctx().name2)} и ${shortName(ctx().name1)}: ${shift.label}`);
+        if (shown.length > 3) lines[2] = `${cut(shown[2].text, 100)} · ${en ? 'more' : 'и ещё'} ${shown.length - 3}`;
+        if (!lines.length) lines.push(`${shortName(ctx().name2)} ${en ? 'and' : 'и'} ${shortName(ctx().name1)}: ${direction}`);
         toast({ title: `${TITLE} · ${head}`, lines, ...lookOf(state, shown), time: 9000, onOpen: () => openWindow() });
     });
 }

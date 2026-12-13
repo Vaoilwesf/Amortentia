@@ -135,6 +135,7 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
         '');
 
     add('[Настройки]',
+        `язык заметок: ${s.lang}`,
         `включено: ${s.enabled ? 'да' : 'нет'} · строка в чате: ${s.showBlock ? `да (${({ top: 'сверху', middle: 'посередине', bottom: 'снизу' })[s.position] || s.position})` : 'нет'} · читает: ${Number(s.every) === 1 ? 'каждый ответ' : `раз в ${s.every}`} · помнит сообщений: ${s.depth}`,
         `модули: ${allModules().map(m => `${m.title} ${(s.modules?.[m.id] ?? m.defaultOn ?? true) ? 'вкл' : 'выкл'}`).join(', ')}`,
         `помощник: ${s.profile === 'auto' ? 'текущий профиль таверны' : 'выбран свой профиль'} · ${profileInfo(s.profile === 'auto' ? cm?.selectedProfile : s.profile) || 'без профиля Connection Manager (текущее подключение)'}`,

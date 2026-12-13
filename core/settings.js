@@ -7,11 +7,14 @@ import { ID, OLD_IDS, ctx } from './const.js';
 
 const DEFAULTS = {
     enabled: true,
+    lang: 'ru',             // язык инфоблока, карточек и новых заметок
     profile: 'auto',        // id профиля Connection Manager; auto — тот, что выбран в таверне сейчас
     position: 'bottom',     // top | middle | bottom — внутри последнего ответа бота
     depth: 10,              // сколько последних сообщений читает помощник
     every: 3,               // помощник читает историю раз в столько ответов (1 — каждый ответ)
     modules: {},            // id модуля → вкл/выкл (нет записи — как задумано модулем)
+    personalityPercent: true,
+    personalityInfluence: false,
     showBlock: true,        // строка отношений в чате (всё подробное — в окне)
     reportDetail: false,    // «У меня проблема!» с историей чата и запросами к помощнику целиком
     notify: 'key',          // уведомления о том, что изменилось в памяти: all — всё, key — важное, off — выкл (сбои чтения — при all и key)
@@ -24,6 +27,7 @@ export const POSITIONS = [
     ['bottom', 'снизу', 'fa-arrow-down'],
 ];
 export const DEPTHS = [5, 10, 20, 30];
+export const LANGUAGES = [['ru', 'Русский'], ['en', 'English']];
 export const EVERY = [[1, 'каждый ответ'], [3, 'раз в 3'], [5, 'раз в 5']];
 export const NOTIFY = [['all', 'все', 'fa-bell'], ['key', 'важные', 'fa-star'], ['off', 'выкл', 'fa-bell-slash']];
 
@@ -35,6 +39,7 @@ export function settings() {
     const s = all[ID];
     for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined) s[k] = structuredClone(v);
     if (!POSITIONS.some(p => p[0] === s.position)) s.position = DEFAULTS.position;
+    if (!LANGUAGES.some(([id]) => id === s.lang)) s.lang = DEFAULTS.lang;
     if (!DEPTHS.includes(Number(s.depth))) s.depth = DEFAULTS.depth;
     if (!EVERY.some(e => e[0] === Number(s.every))) s.every = DEFAULTS.every;
     if (!['glass', 'theme'].includes(s.look)) s.look = DEFAULTS.look;
