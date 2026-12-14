@@ -6,9 +6,11 @@ export const actors = ['char', 'user'];
 const contexts = 'closeness autonomy evaluation conflict loss responsibility uncertainty ordinary other'.split(' ');
 const concerns = 'agency reciprocity worth connection privacy safety trust responsibility grief vitality dignity order spontaneity recognition'.split(' ');
 export const allowedPair = pair => Array.isArray(pair) && pair.length === 2 && pair[0] !== pair[1] && pair.every(v => concerns.includes(v));
+const strategies = 'deliberation restraint distancing engagement appeasement avoidance assertion vigilance intellectualization idealization devaluation self_blame control repair humor flexibility'.split(' ');
+export const regulation = value => strategies.includes(value) ? value : '';
 const all = [...codes, 'self_worth'];
 const unique = xs => [...new Set(xs)];
-export const init = () => ({ seq: 0, scenes: [], summaries: [], cue: null });
+export const init = () => ({ layout: 2, seq: 0, scenes: [], summaries: [], cue: null });
 // Stored keys are immutable. mN is a display/prompt address and can change on each reload.
 export const keyOf = x => x.key || [x.id, x.swipe, x.print].join(':');
 export const valid = (x, chat) => sourceLocator(chat)(x) >= 0;
@@ -16,6 +18,41 @@ function resolveChoice(x, locate, chat) {
     const index = locate(x);
     if (index < 0) return null;
     return { ...x, key: keyOf(x), id: 'm' + index, index, hidden: !!chat[index].is_system };
+}
+
+// Old "continue" could glue an entire conversation into one scene. Recover
+// the turns from verified sources without editing chat history on display.
+export function decisionScenes(mod, chat, locate = sourceLocator(chat)) {
+    if (mod.layout === 2 || !mod.scenes.length) return mod.scenes;
+    const groups = new Map();
+    const order = new Map();
+    let turn = -1;
+    for (let i = 0; i < chat.length; i++) {
+        const m = chat[i];
+        if (m?.is_user && m.extra?.type !== 'narrator' && !m.extra?.isSmallSys) turn = i;
+        order.set(i, turn < 0 ? i : turn);
+    }
+    for (const scene of mod.scenes) for (const x of scene.choices) {
+        const i = locate(x);
+        // Keep unmatched anchors for later validation, without assigning a new source.
+        const key = i < 0 ? 'lost:' + keyOf(x) : order.get(i);
+        if (!groups.has(key)) groups.set(key, { start: i < 0 ? x.index : i, choices: [] });
+        groups.get(key).choices.push(x);
+    }
+    return [...groups.values()].sort((a, b) => a.start - b.start).map(({ choices }, i) => ({ id: i + 1, choices }));
+}
+
+// The helper selects meaningful observations. The application owns the
+// boundaries, so changing the reading interval cannot merge several turns.
+export function turnMap(evidence, initial) {
+    let n = 0;
+    const turns = new Map();
+    for (const x of [...evidence.values()].sort((a, b) => a.index - b.index)) {
+        if (!x.eligible || (!initial && !x.fresh)) continue;
+        if (x.actor === 'user' || !n) n++;
+        turns.set(x.id, 's' + n);
+    }
+    return turns;
 }
 
 // Hidden story still counts. Deleted, edited, excluded or swiped-away evidence does not.
@@ -39,7 +76,7 @@ function scores(scenes) {
     return all.map(code => {
         const hits = scenes.filter(s => s.votes[code] === 'support');
         const S = hits.length, C = scenes.filter(s => s.votes[code] === 'counter').length;
-        const K = unique(hits.map(s => s.context)).length;
+        const K = unique(hits.flatMap(s => s.choices.filter(x => x.signals.some(t => t.code === code && t.direction === 'support')).map(x => x.context))).length;
         const decisions = scenes.map(s => s.votes[code]).filter(v => v === 'support' || v === 'counter');
         const review = S > 0 && (C >= S || decisions.slice(-2).join() === 'counter,counter');
         const repeated = !review && S >= 2;
@@ -88,7 +125,7 @@ export function sectors(scenes) {
 
 export function profile(mod, actor, chat, pins = {}, locate = sourceLocator(chat)) {
     const history = [], excluded = [];
-    for (const scene of mod.scenes) {
+    for (const scene of decisionScenes(mod, chat, locate)) {
         const choices = [];
         for (const x of scene.choices) {
             if (x.actor !== actor) continue;
@@ -100,13 +137,38 @@ export function profile(mod, actor, chat, pins = {}, locate = sourceLocator(chat
         if (choices.length) history.push(episode(scene.id, choices));
     }
     const scenes = history.slice(-12);
+    const current = new Set(scenes.flatMap(s => s.choices.map(keyOf)));
+    const supported = r => r?.refs?.length >= 2 && r.refs.every(ref => current.has(ref))
+        && scenes.filter(s => s.choices.some(c => r.refs.includes(keyOf(c)))).length >= 2;
+    // A cross-scene interpretation is valid only while all cited evidence is
+    // present. Do not write inferred votes into the original observations.
+    const reviews = (mod.reviews || []).filter(r => r.actor === actor && supported(r));
+    for (const scene of scenes) {
+        const changes = new Map();
+        for (const r of reviews) {
+            const candidates = scene.choices.filter(c => r.refs.includes(keyOf(c)));
+            const x = candidates.find(c => c.signals.some(t => t.code === r.code)) || candidates[0];
+            if (!x) continue;
+            if (!changes.has(x)) changes.set(x, []);
+            changes.get(x).push({ code: r.code, direction: r.direction, basis: r.basis, doubt: r.doubt, review: true });
+        }
+        for (const [x, revisions] of changes) {
+            // A cross-turn comparison may correct a provisional interpretation.
+            // Multiple explanations of a single choice stay ambiguous in episode().
+            const replaces = revisions.some(t => t.direction === 'support');
+            x.signals = [...x.signals.filter(t => !revisions.some(r => r.code === t.code)
+                && !(replaces && t.code !== 'self_worth' && t.direction === 'support')), ...revisions];
+        }
+        Object.assign(scene, episode(scene.id, scene.choices));
+    }
     const rows = scores(scenes);
     const styles = rows.filter(x => x.code !== 'self_worth' && x.S);
     const p = { scenes, styles, excluded, worth: rows.find(x => x.code === 'self_worth'),
         ...leadership(history), parts: sectors(scenes), summaries: [] };
     p.summaries = mod.summaries.filter(s => s.actor === actor && grounded(s, p));
     const narrative = mod.patterns?.[actor];
-    const current = new Set(scenes.flatMap(s => s.choices.map(keyOf)));
+    p.reviews = reviews;
+    if (supported(mod.focus) && actor === 'char' && allowedPair(mod.focus.pair)) p.focus = mod.focus;
     if (narrative?.refs?.length >= 2 && narrative.refs.every(ref => current.has(ref))) p.pattern = narrative;
     return p;
 }
@@ -133,8 +195,13 @@ export function verified(body, excerpt) {
 }
 
 export function merge(mod, lines, sources, chat, pins, lang, index, rejected = []) {
-    const initial = !mod.started;
+    const initial = !mod.started || sources.initialTurns;
     const locate = sourceLocator(chat);
+    if (mod.layout !== 2) {
+        mod.scenes = decisionScenes(mod, chat, locate);
+        mod.seq = mod.scenes.length;
+        mod.layout = 2;
+    }
     const seen = new Set(mod.scenes.flatMap(e => e.choices.map(locate)).filter(i => i >= 0));
     const eligible = id => {
         const x = sources.evidence.get(id);
@@ -143,6 +210,13 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
     const previous = profile(mod, 'char', chat, pins, locate);
     const old = mod.scenes.at(-1);
     const batch = new Map(), pending = [], used = new Map();
+    const turns = sources.turns;
+    if (turns) for (const [ref, id] of turns) {
+        const x = eligible(ref);
+        if (!x) continue;
+        if (!batch.has(id)) batch.set(id, { start: x.index, choices: [] });
+        batch.get(id).end = x.index;
+    }
     let last = -1, current = null, count = 0;
     for (const line of lines.slice(0, 100)) {
         const [kind, value] = kv(line);
@@ -154,6 +228,7 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
         }
         const [id, actor, ref, code, direction, basis, doubt] = f;
         if (kind === 'scene') {
+            if (turns) continue;
             current = null;
             const start = eligible(ref)?.index, end = eligible(code)?.index;
             if (f.length !== 4 || id !== 's' + (batch.size + 1) || batch.size >= 4
@@ -163,7 +238,7 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
             batch.set(id, { start, end, choices: [], prior: actor === 'continue' ? old : null });
         } else if (kind === 'choice') {
             current = null;
-            const e = batch.get(id), x = eligible(ref);
+            const e = batch.get(turns?.get(ref) || id), x = eligible(ref);
             // Trailing purpose and alternative can be omitted. Never guess authorship or a quotation.
             const issue = f.length < 7 || f.length > 9 ? 'формат' : !belongs(x, e) ? 'границы сцены'
                 : x.actor !== actor ? 'автор' : pins.excluded?.[keyOf(x)] ? 'исключено'
@@ -183,14 +258,14 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
             count++;
         } else if (kind === 'signal') {
             if ((f.length !== 6 && f.length !== 7) || !current || current.actor !== actor || current.id !== ref
-                || !batch.get(id)?.choices.includes(current) || !all.includes(code)
+                || !batch.get(turns?.get(ref) || id)?.choices.includes(current) || !all.includes(code)
                 || !['support', 'counter', 'ambiguous'].includes(direction) || !prose(basis)
                 || current.signals.length >= 4) continue;
             current.signals.push({ code, direction, basis, doubt: optional(doubt) });
-        } else if (['portrait', 'link', 'cue', 'pattern'].includes(kind)) pending.push([kind, f]);
+        } else if (['portrait', 'link', 'cue', 'pattern', 'review', 'focus'].includes(kind)) pending.push([kind, f]);
     }
     mod.cue = null;
-    if (!count && !pending.some(([kind]) => kind === 'pattern')) return 0;
+    if (!count && !pending.length) return 0;
     if (count) mod.started = true;
     for (const entry of batch.values()) {
         if (!entry.choices.length) continue;
@@ -216,7 +291,7 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
             for (const x of scene.choices.filter(c => c.actor === actor)) {
                 x.text = short(x.text, 140);
                 delete x.alternative;
-                delete x.purpose;
+                if (x.purpose) x.purpose = short(x.purpose, 72);
                 for (const signal of x.signals) {
                     signal.basis = short(signal.basis, 100);
                     delete signal.doubt;
@@ -225,7 +300,9 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
         }
     }
     const profiles = Object.fromEntries(actors.map(a => [a, profile(mod, a, chat, pins, locate)]));
-    for (const [kind, f] of pending) {
+    const freshRefs = new Set([...used.keys()].map(id => keyOf(sources.evidence.get(id))));
+    const reviewed = new Set();
+    for (const [kind, f] of pending.sort(([k], [l]) => Number(l === 'review') - Number(k === 'review'))) {
         const [actor, a, b, c, d, e] = f;
         if (!actors.includes(actor)) continue;
         const p = profiles[actor];
@@ -241,20 +318,55 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
         }
         const choices = p.scenes.flatMap(x => x.choices);
         const resolveRefs = value => {
+            if (!value) return [];
             const ids = unique(value.split(',').map(x => x.trim()));
+            if (!ids.every(id => /^m\d+$/.test(id))) return [];
             const refs = ids.map(id => {
                 const x = sources.evidence.get(id);
                 const expected = sources.prior?.get(id) || (x && keyOf(x));
+                if (!expected && sources.prior) return null;
                 const found = choices.find(c => expected ? keyOf(c) === expected : c.id === id);
+                // A five-turn batch can move an earlier, valid source outside
+                // the 12-turn window. Drop only that reference, never a fake,
+                // excluded or edited source, or one belonging to the other actor.
+                if (!found && p.scenes.length === 12 && sources.prior?.has(id)) {
+                    const earlier = sources.anchors?.get(id);
+                    const position = earlier && locate(earlier);
+                    if (earlier?.actor === actor && !pins.excluded?.[expected] && position >= 0
+                        && position < p.scenes[0].choices[0].index) return 'expired';
+                }
                 return found && keyOf(found);
             });
-            return refs.every(Boolean) ? unique(refs) : [];
+            return refs.every(Boolean) ? unique(refs.filter(ref => ref !== 'expired')) : [];
         };
+        if (kind === 'review' || kind === 'focus') {
+            const refs = resolveRefs(kind === 'review' ? c : a);
+            if (refs.length < 2 || refs.length > 12
+                || p.scenes.filter(s => s.choices.some(x => refs.includes(keyOf(x)))).length < 2) continue;
+            if (kind === 'focus') {
+                if (actor === 'char' && (f.length === 4 || f.length === 5) && allowedPair([b, c])) {
+                    mod.focus = { refs, pair: [b, c], strategy: regulation(d) };
+                }
+                continue;
+            }
+            if (f.length < 5 || f.length > 6 || !codes.includes(a) || !['support','counter','ambiguous'].includes(b) || !prose(d)) continue;
+            mod.reviews ??= [];
+            // A new comparison can revise the same sources under a different
+            // hypothesis. Keep competing readings from the current batch.
+            mod.reviews = mod.reviews.filter(r => r.actor !== actor || (r.code !== a && (reviewed.has(r)
+                || b !== 'support' || r.direction !== 'support' || !r.refs.some(k => refs.includes(k)))));
+
+            mod.reviews.push({ actor, code: a, direction: b, refs, basis: d, doubt: optional(e), lang });
+            reviewed.add(mod.reviews.at(-1));
+            profiles[actor] = profile(mod, actor, chat, pins, locate);
+            continue;
+        }
         if (kind === 'pattern') {
             if (f.length < 3 || f.length > 4 || !prose(b, 430)) continue;
             const refs = resolveRefs(a);
-            if (refs.length < 2 || refs.length > 6 || choices.some(x => normal(x.text) === normal(b))) continue;
-            if (p.pattern && !refs.some(ref => [...used.keys()].some(id => keyOf(sources.evidence.get(id)) === ref))) continue;
+            if (refs.length < 2 || refs.length > 12 || choices.some(x => normal(x.text) === normal(b))) continue;
+            if (p.pattern && freshRefs.size && !refs.some(ref => freshRefs.has(ref))
+                && choices.some(x => freshRefs.has(keyOf(x)))) continue;
             mod.patterns ??= {};
             mod.patterns[actor] = { refs, text: b, nuance: optional(c), lang };
             continue;
@@ -270,5 +382,6 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
         mod.summaries.push(summary);
     }
     mod.summaries = mod.summaries.filter(s => grounded(s, profiles[s.actor])).slice(-20);
+    if (mod.reviews) mod.reviews = actors.flatMap(a => profiles[a].reviews.slice(-5));
     return count;
 }

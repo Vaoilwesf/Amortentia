@@ -9,8 +9,7 @@ import { listProfiles, resolveProfile, sendSide, reasonOf } from '../core/side.j
 import { clearJournal, downloadReport } from '../core/report.js';
 
 const portraitSettings = [
-    ['personalityPercent', 'Показывать проценты', 'Кольцо появится у каждого героя, когда у него наберётся шесть сцен.'],
-    ['personalityInfluence', 'Влияние на отыгрыш', 'Только для персонажа бота. Персона остаётся за игроком.'],
+    ['personalityPercent', 'Показывать проценты', 'Распределение наблюдений по типам в портретах обоих героев.'],
 ];
 
 const langHint = 'Для инфоблока и новых заметок. Сохранённые записи остаются на прежнем языке.';

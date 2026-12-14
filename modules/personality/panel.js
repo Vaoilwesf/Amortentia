@@ -48,8 +48,9 @@ function ring(p, t) {
         end += p.parts[k];
         return dictionary[k][2] + ' ' + start + '% ' + end + '%';
     });
-    return '<div class="amt-ring" aria-hidden="true" style="--amt-sectors:' + stops.join(',') + '"><strong>' + n
-        + '</strong><small>' + t('сцен', 'scenes') + '</small></div>';
+    const word = n >= 11 && n <= 14 ? 'сцен' : n === 1 ? 'сцена' : n >= 2 && n <= 4 ? 'сцены' : 'сцен';
+    return '<div class="amt-ring" style="--amt-sectors:' + stops.join(',') + '"><strong>' + n
+        + '</strong><small>' + t(word, 'scenes') + '</small></div>';
 }
 
 const joinList = (items, t) => items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + t(' и ', ' and ') + items.at(-1);
@@ -79,6 +80,7 @@ function card(p, actor, name, avatar, en, t, show) {
     const prose = p.summaries.slice().reverse();
     const mixed = prose.find(s => s.codes.length > 1 && (!p.leader || s.codes.includes(p.leader)));
     const main = p.pattern || mixed || prose.find(s => !p.leader || s.codes.includes(p.leader));
+    const uncertain = p.reviews.filter(r => r.direction !== 'counter' && !p.styles.some(x => x.code === r.code));
     const why = t('Наблюдения по сценам', 'Scene evidence');
     const fold = (id, title, content) => '<details data-am-person="' + actor + '-' + id + '"><summary>' + title
         + icon('fa-chevron-down') + '</summary><div class="amt-inside">' + content + '</div></details>';
@@ -87,20 +89,24 @@ function card(p, actor, name, avatar, en, t, show) {
         + esc(keyOf(x)) + '">' + (restore ? t('Вернуть', 'Restore') : t('Исключить', 'Exclude')) + '</button></div>';
     const sceneList = (code = '', scenes = p.scenes) => scenes.slice().reverse().map(scene => {
         const items = scene.choices.filter(x => !code || x.signals.some(z => z.code === code));
-        return items.map(x => {
-            const notes = x.signals.filter(z => !code || z.code === code).map(z => {
+        if (!items.length) return '';
+        const controlsById = new Map(items.map(x => [x.id, x]));
+        const observations = items.map(x => {
+            const notes = x.signals.filter(z => (!code || z.code === code) && !z.review).map(z => {
                 const vote = scene.votes[z.code];
                 const kind = vote === 'counter' ? t('Иначе', 'Exception') : vote === 'support' ? t('В пользу', 'Support') : t('Неоднозначно', 'Ambiguous');
                 return '<div><b>' + kind + (code ? '' : ' · ' + label(z.code)) + '</b> — ' + esc(z.basis)
                     + (z.doubt ? '<small>' + esc(z.doubt) + '</small>' : '') + '</div>';
             }).join('');
-            return '<div class="amt-source"><strong>' + t('Сцена', 'Scene') + ' ' + scene.id
-                + (x.private ? t(' · внутренний текст', ' · private narration') : '') + '</strong><p>'
-                + esc([x.text, x.purpose].filter(Boolean).join(' · ')) + '</p>' + notes
-                + (x.alternative ? '<small>' + t('Возможное объяснение', 'Alternative') + ' — ' + esc(x.alternative) + '</small>' : '')
-                + controls(x) + '</div>';
+            return (x.private ? '<small>' + t('Внутренний текст', 'Private narration') + '</small>' : '')
+                + '<p>' + esc(x.text) + '</p>'
+                + (x.purpose ? '<div>' + esc(x.purpose) + '</div>' : '') + notes
+                + (x.alternative ? '<small>' + t('Другое объяснение', 'Alternative') + ' — ' + esc(x.alternative) + '</small>' : '');
         }).join('');
+        return '<div class="amt-source"><strong>' + t('Сцена', 'Scene') + ' ' + (p.scenes.indexOf(scene) + 1)
+            + '</strong>' + observations + [...controlsById.values()].map(x => controls(x)).join('') + '</div>';
     }).join('');
+    const explanation = r => r ? '<p>' + esc(r.basis) + '</p>' + (r.doubt ? '<small>' + esc(r.doubt) + '</small>' : '') : '';
     const row = x => {
         const k = x.code;
         const status = x.review ? t('Вывод пересматривается', 'Under review')
@@ -110,7 +116,8 @@ function card(p, actor, name, avatar, en, t, show) {
         const text = prose.find(s => s.codes.length === 1 && s.codes[0] === k);
         const title = dot(k) + '<span>' + cap(label(k)) + '<small>' + status + ' · ' + x.S + t(' из ', ' of ') + n + '</small></span>'
             + (chart && k !== 'self_worth' ? '<b>' + p.parts[k] + '%</b>' : '');
-        return fold(k, title, '<p>' + dictionary[k][en ? 4 : 3] + '</p>'
+        const analysis = p.reviews.find(r => r.code === k);
+        return fold(k, title, explanation(analysis) + '<p>' + dictionary[k][en ? 4 : 3] + '</p>'
             + (text ? '<p>' + esc([text.text, ...text.details].join(' · ')) + '</p>' : '') + sceneList(k));
     };
     const earlier = p.scenes.slice(0, -3);
@@ -130,6 +137,8 @@ function card(p, actor, name, avatar, en, t, show) {
         + (p.styles.some(x => x.repeated || x.review) ? '<div class="amt-headline">' + heading(p, t, label) + '</div>' : '')
         + (active.length ? '<small class="amt-recent">' + t('В последней сцене', 'Latest scene') + ' · ' + active.join(' · ') + '</small>' : '')
         + p.styles.map(row).join('')
+        + uncertain.map(r => fold(r.code, dot(r.code) + '<span>' + cap(label(r.code)) + '<small>'
+            + t('Гипотеза', 'Tentative') + '</small></span>', explanation(r) + sceneList(r.code))).join('')
         + (chart && p.parts.neutral ? '<div class="amt-neutral">' + dot('neutral') + '<span>' + cap(label('neutral')) + '</span><b>' + p.parts.neutral + '%</b></div>' : '')
         + (p.worth.S >= 2 ? row(p.worth) : '')
         + (n ? fold('why', '<span>' + why + '</span>', history) : '')
@@ -144,8 +153,8 @@ export function panel({ mod, pins, names = {}, avatars = {}, lang }) {
     const chat = c.chat || [], locate = sourceLocator(chat);
     const cards = actors.map(a => card(profile(mod, a, chat, pins, locate), a, names[a] || (a === 'char' ? c.name2 : c.name1) || '·', avatars[a], en, t, s.personalityPercent));
     return { title: t('Психологический портрет', 'Psychological portrait'), html: '<div class="amt-wrap"><div class="amt-caption">'
-        + (s.personalityInfluence ? t('Влияние на персонажа включено', 'Character guidance enabled') : t('Типы личности', 'Personality types'))
+        + t('Типы личности', 'Personality types')
         + '</div><div class="amt-grid">' + cards.join('') + '</div><div class="amt-hint">'
-        + t('Учитываются последние 12 сцен с выбором каждого героя. Нажми на тип, чтобы увидеть его смысл и основания.', 'Each portrait uses up to 12 recent scenes with a choice. Open a type for its meaning and evidence.')
+        + t('В каждом портрете учитываются до 12 последних сцен с выбором. Нажми на тип, чтобы увидеть основания.', 'Each portrait uses up to 12 recent scenes with a choice. Open a type for its meaning and evidence.')
         + '</div></div>' };
 }

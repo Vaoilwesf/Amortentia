@@ -121,7 +121,7 @@ export function readReply(index, { again = false } = {}) {
     run(index, mine.ctl.signal, mine)
         .catch(e => {
             if (mine.scope !== journalScope()) return;
-            if (mine.ctl.signal.aborted) { if (mine.entry && !mine.entry.error) mine.entry.error = 'отменено: чат перезагрузился или сменился'; log.warn(`ответ #${index}: чтение прервано — чат перезагрузился, сменился или пошёл новый ответ; дочитаю, когда всё успокоится`); return; }
+            if (mine.ctl.signal.aborted) { if (mine.entry && !mine.entry.error) mine.entry.error = 'отменено: чат перезагрузился или сменился'; log.warn(`ответ #${index}: чтение прервано — чат перезагрузился, сменился или пошёл новый ответ. При необходимости нажмите «Перечитать»`); return; }
             const why = reasonOf(e);
             failed.set(index, why);
             const hint = hintFor(why);
@@ -220,6 +220,9 @@ async function run(index, signal, mine = {}) {
     const mods = activeModules();
     const types = mods.some(m => m.section === 'TYPES');
 
+    // A manual reread of the same swipe must see previously accepted choices.
+    // Review their interpretations without duplicating or losing the old sources.
+    if (types && previousTypes?.scenes?.length) before.mods.personality = structuredClone(previousTypes);
     const depth = Number(settings().depth) || 10;
     // «новое» — всё после прошлого чтения (или, если его не было, последнее сообщение игрока и этот ответ);
     // помощник видит всё новое целиком плюс немного истории до него
@@ -252,14 +255,14 @@ async function run(index, signal, mine = {}) {
     exchanges.push(exchange);
     if (exchanges.length > 3) exchanges.shift();
     const t0 = Date.now();
-    const ask = (msgs, why) => sendSide(profile, msgs, signal, 4000, { source: 'помощник', reason: `ответ #${index}${why}` });
+    const ask = (msgs, why) => sendSide(profile, msgs, signal, types && span >= 3 ? 5600 : 4000, { source: 'помощник', reason: `ответ #${index}${why}` });
     let text = await ask(messages, '');
     if (stopped()) { entry.error = 'отменено'; return; }
     let sections = parseSections(text);
     const modSections = mods.filter(m => !m.optional && tasks.some(t => t.section === m.section)).map(m => m.section);
     // сломанный или неполный ответ (нет секций вовсе или нет обязательных) — один повтор с напоминанием о формате
     let missing = missingOf(sections, modSections);
-    if (missing.length && !signal.aborted) {
+    if (missing.length && !signal.aborted && !(previousTypes?.scenes?.length && missing.length === 1 && missing[0] === 'TYPES')) {
         const none = !hasMemory(sections);
         log.warn(`ответ #${index}: ${none ? 'помощник ответил не по формату (нет секций [NOW], [HIM]…)' : `в ответе помощника нет ${missing.map(k => `[${k}]`).join(', ')}`} — повторяю с напоминанием`, 'чтение', redactChoices(text));
         const again = messages.map(m => ({ ...m }));

@@ -221,6 +221,7 @@ export function buildHelperMessages({ state, first, full = first, span = 1, sour
 
     const task = [
         scope,
+        tasks.some(t => t.section === 'TYPES') ? 'The NEW-only and changed-only rules apply to factual updates. In TYPES add choices from the assigned turns and reassess both interpretations across earlier and current evidence. Only inside that private section, explicitly tentative explanations of motives or feelings are allowed. Never treat them as story facts.' : '',
         langSlip ? `Your previous notes used the wrong language. Write all free text in ${language} this time.` : '',
         state?.ready && (state.lang !== lang || langSlip) ? `Exception to the changed-lines rule: restate current status, dynamic, summary, outlook, feelings and shown behaviour in ${language}, even if unchanged. Keep existing facts and ids intact. Do not duplicate open items.` : '',
         HONESTY(char, user),
