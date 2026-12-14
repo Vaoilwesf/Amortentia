@@ -875,7 +875,8 @@
 .amt-caption { margin-bottom: 10px; }
 .amt-caption::before { content: '✧'; color: var(--am-primary); margin-right: 7px; }
 .amt-hint { margin-top: 12px; text-wrap: pretty; }
-.amt-avatar { flex: 0 0 36px; border-radius: 50%; display: grid; place-items: center; background: var(--am-primary-soft); color: var(--t-acc-text, var(--am-primary-strong)); font-size: 17px; height: 36px; }
+.am-avatar.amt-avatar { flex: none; width: 40px; height: 40px; border-width: 1px; padding: 2px; box-shadow: none; }
+.amt-avatar .am-avatar-empty { font-size: 16px; }
 .amt-ring, .amt-count { margin-left: auto; flex: none; }
 .amt-ring { position: relative; display: grid; place-content: center; text-align: center; width: 72px; height: 72px; line-height: 1; }
 .amt-ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--amt-sectors)); mask: radial-gradient(closest-side, transparent 74%, black 77%); }
@@ -907,7 +908,7 @@
 @container (max-width: 620px) { .amt-grid { grid-template-columns: minmax(0, 1fr); } }
 @container (max-width: 310px) {
     .amt-card { padding: 10px; }
-    .amt-avatar { display: none; }
+    .am-avatar.amt-avatar { width: 32px; height: 32px; padding: 1px; }
     .amt-card header { gap: 6px; }
     .amt-ring { width: 60px; height: 60px; }
 }

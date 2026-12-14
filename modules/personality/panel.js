@@ -1,6 +1,7 @@
 import { ctx, esc, icon } from '../../core/const.js';
 import { sourceLocator } from '../../core/store.js';
 import { settings } from '../../core/settings.js';
+import { avatarHtml } from '../../ui/avatar.js';
 import { profile, keyOf, actors } from './model.js';
 
 const dictionary = {
@@ -70,7 +71,7 @@ export function heading(p, t, label) {
     return p.styles.some(x => x.review) ? t('Пересматриваю вывод', 'Reassessing the pattern') : t('Собираю наблюдения', 'Gathering observations');
 }
 
-function card(p, actor, name, en, t, show) {
+function card(p, actor, name, avatar, en, t, show) {
     const label = k => dictionary[k][en ? 1 : 0];
     const n = p.scenes.length;
     const last = p.scenes.at(-1);
@@ -120,8 +121,8 @@ function card(p, actor, name, en, t, show) {
         : t('Здесь появятся наблюдения по игре после первого самостоятельного выбора.', 'Observations will appear after the first independent choice in play.');
     const role = actor === 'char' ? t('Персонаж', 'Character') : t('Персона', 'Persona');
     const active = p.styles.filter(x => x.repeated && last?.votes[x.code] === 'support').map(x => label(x.code));
-    return '<article class="amt-card"><header><span class="amt-avatar">' + esc(Array.from(name)[0]?.toUpperCase() || '·')
-        + '</span><div><small>' + role + '</small><strong>' + esc(name) + '</strong></div>'
+    return '<article class="amt-card"><header>' + avatarHtml(avatar, actor, true)
+        + '<div><small>' + role + '</small><strong>' + esc(name) + '</strong></div>'
         + (chart ? ring(p, t) : '<span class="amt-count">' + t('Сцен', 'Scenes') + ' · ' + n + '</span>')
         + '</header>'
         + (main ? '<p class="amt-portrait">' + esc(main.text) + '</p>' : '<p class="amt-pending">' + pending + '</p>')
@@ -137,15 +138,14 @@ function card(p, actor, name, en, t, show) {
         + '</article>';
 }
 
-export function panel({ mod, pins, names = {}, lang }) {
+export function panel({ mod, pins, names = {}, avatars = {}, lang }) {
     const en = lang === 'en', t = (ru, eng) => en ? eng : ru;
     const s = settings(), c = ctx();
     const chat = c.chat || [], locate = sourceLocator(chat);
-    const cards = actors.map(a => card(profile(mod, a, chat, pins, locate), a, names[a] || (a === 'char' ? c.name2 : c.name1) || '·', en, t, s.personalityPercent));
+    const cards = actors.map(a => card(profile(mod, a, chat, pins, locate), a, names[a] || (a === 'char' ? c.name2 : c.name1) || '·', avatars[a], en, t, s.personalityPercent));
     return { title: t('Психологический портрет', 'Psychological portrait'), html: '<div class="amt-wrap"><div class="amt-caption">'
-        + (s.personalityInfluence ? t('Влияние на персонажа включено', 'Character guidance enabled') : t('Типы личности · Только наблюдение', 'Personality types · Observation only'))
+        + (s.personalityInfluence ? t('Влияние на персонажа включено', 'Character guidance enabled') : t('Типы личности', 'Personality types'))
         + '</div><div class="amt-grid">' + cards.join('') + '</div><div class="amt-hint">'
         + t('Учитываются последние 12 сцен с выбором каждого героя. Нажми на тип, чтобы увидеть его смысл и основания.', 'Each portrait uses up to 12 recent scenes with a choice. Open a type for its meaning and evidence.')
-        + (s.personalityPercent ? t(' Кольцо появляется после шести сцен. Два проявления в одной сцене делят её поровну. Счётчик рядом с типом учитывает каждую сцену целиком.', 'After six scenes the ring shows shares. Two patterns split one scene equally. Counts include each supporting scene in full.') : '')
         + '</div></div>' };
 }

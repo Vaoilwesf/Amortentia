@@ -10,6 +10,7 @@ import { TITLE, esc, icon } from '../core/const.js';
 import { BASIS, KINDS, SHIFTS, TRAITS } from '../core/engine.js';
 import { activeModules, call, modState } from '../core/modules.js';
 import { pinsOf } from '../core/store.js';
+import { avatarHtml } from './avatar.js';
 
 const language = lang => (ru, en) => lang === 'en' ? en : ru;
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
@@ -50,10 +51,7 @@ export function lineHtml(state, st) {
 
 function personHtml(p, side, t) {
     return `<div class="am-person am-person-${side}">
-        <div class="am-avatar am-avatar-${side}">
-            ${p.avatar ? `<img src="${esc(p.avatar)}" alt="" decoding="async">` : ''}
-            <span class="am-avatar-empty"${p.avatar ? ' hidden' : ''}>${icon('fa-user')}</span>
-        </div>
+        ${avatarHtml(p.avatar, side)}
         <div class="am-person-name" title="${esc(p.name)}">${esc(p.name)}</div>
         <div class="am-person-role">${side === 'char' ? t('персонаж', 'character') : t('персона', 'persona')}</div>
     </div>`;
@@ -186,9 +184,9 @@ function eventsCard(state, t) {
     return card(t('События', 'Events'), t('Свежие сверху', 'Newest first'), html, 'am-events');
 }
 
-function modulesHtml(state, open, lang, names, portraits = false) {
+function modulesHtml(state, open, lang, names, portraits = false, avatars = {}) {
     const list = activeModules().filter(m => (m.id === 'personality') === portraits).map(m => {
-        const p = call(m, 'panel', { state, lang, names, mod: modState(state, m), pins: pinsOf(m.id) }, null);
+        const p = call(m, 'panel', { state, lang, names, avatars, mod: modState(state, m), pins: pinsOf(m.id) }, null);
         if (!p) return '';
         const isOpen = open?.has(m.id) ?? ['psychology', 'personality'].includes(m.id);
         return `<details class="am-card am-module" data-mod-panel="${esc(m.id)}"${isOpen ? ' open' : ''}>
@@ -214,7 +212,7 @@ export function windowHtml(state, st, who, open = null) {
     const t = language(st.lang);
     const hero = pairHtml(state, st, who);
     const names = { char: who.char.name, user: who.user.name };
-    const modules = modulesHtml(state, open, st.lang, names, true);
+    const modules = modulesHtml(state, open, st.lang, names, true, { char: who.char.avatar, user: who.user.avatar });
     if (st.opening) return `${hero}<div class="am-section-gap">${card(t('С чего начнётся', 'Getting started'), '', `<div class="am-card-text">${t('Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и запишет, что между ними.', 'Amortentia starts with the first reply to your message. The helper skips the greeting and reads the card, persona and story to understand the relationship.')}</div>`)}</div>${modules}`;
     if (!state.ready) {
         const text = st.error ? `${t('Помощник не ответил', 'The helper did not respond')}: ${esc(st.error)}` : st.reading ? t('Помощник читает карточку, персону и историю. Это займёт немного времени.', 'The helper is reading the card, persona and story. This may take a moment.') : t('Последний ответ ещё не прочитан. Нажми «Прочитать сейчас» внизу.', 'The latest reply has not been read. Choose “Read now” below.');
