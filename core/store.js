@@ -88,6 +88,48 @@ export function putRecord(msg, print, state, extra = {}) {
  */
 export const isNarration = m => m?.extra?.type === 'narrator';
 
+// Номер реплики не является её идентификатором. Вставки конспектов меняют
+// индексы, а /hide меняет is_system, сохраняя исходные текст и авторство.
+export const sourceStamp = m => m?.send_date == null ? '' : String(m.send_date);
+export const anchorOf = (m, index) => m && ({
+    index, print: printOf(m.mes), actor: m.is_user ? 'user' : 'char',
+    swipe: m.swipe_id ?? 0, stamp: sourceStamp(m),
+});
+
+/** Resolve old and new records on this branch. Only build a reverse index after a mismatch. */
+const cachedPrints = new WeakMap();
+function messagePrint(msg) {
+    let v = cachedPrints.get(msg);
+    if (!v || v.text !== msg.mes) {
+        v = { text: msg.mes, print: printOf(msg.mes) };
+        cachedPrints.set(msg, v);
+    }
+    return v.print;
+}
+
+export function sourceLocator(chat) {
+    let byPrint;
+    const matches = (x, m) => !!m && !isNarration(m) && !m.extra?.isSmallSys
+        && (m.is_user ? 'user' : 'char') === x.actor && (m.swipe_id ?? 0) === x.swipe
+        && (!x.stamp || sourceStamp(m) === x.stamp);
+    return x => {
+        if (!x) return -1;
+        const m = chat[x.index];
+        if (matches(x, m) && messagePrint(m) === x.print) return x.index;
+        if (!byPrint) {
+            byPrint = new Map();
+            chat.forEach((v, i) => {
+                if (!v?.mes || isNarration(v)) return;
+                const id = messagePrint(v);
+                if (!byPrint.has(id)) byPrint.set(id, []);
+                byPrint.get(id).push(i);
+            });
+        }
+        const found = (byPrint.get(x.print) || []).filter(i => matches(x, chat[i]));
+        return found.length === 1 ? found[0] : -1;
+    };
+}
+
 // #region Состояние в точке чата
 
 function start() {

@@ -882,6 +882,9 @@
 .amt-ring small { font-size: 10px; }
 .amt-headline { font-size: 13px; font-weight: 600; margin: 14px 0 8px; text-wrap: pretty; }
 .amt-card p { margin: 6px 0; line-height: 1.55; }
+.amt-card .amt-portrait, .amt-card .amt-pending { margin: 12px 0; font-size: 13px; text-wrap: pretty; }
+.amt-card .amt-pending, .amt-card .amt-recent { color: var(--am-muted); }
+.amt-card .amt-recent { margin: 8px 0; }
 .amt-now { margin: 12px 0; padding: 10px 12px; background: var(--am-primary-soft); border-radius: var(--am-radius-sm); }
 .amt-now small { color: var(--t-acc-text, var(--am-primary-strong)); }
 .amt-card details, .amt-neutral { border-top: 1px solid var(--am-stroke); }

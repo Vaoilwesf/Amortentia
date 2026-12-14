@@ -4,8 +4,8 @@
  * Дальше помощник читает раз в N ответов (настройка «Читает историю»): за один запрос — все ответы с прошлого
  * чтения, со всеми скрытыми строками основной модели. Один запрос, сколько бы модулей ни было включено.
  */
-import { ctx, shortName } from './const.js';
-import { log } from './log.js';
+import { ID, ctx, shortName } from './const.js';
+import { log, journalBuffer, journalScope } from './log.js';
 import { settings, isActive } from './settings.js';
 import { activeModules, call, modState } from './modules.js';
 import { applyTurn, parseMemory, parseSections } from './engine.js';
@@ -15,7 +15,7 @@ import { redactChoices, gatherSources, hintFor, reasonOf, resolveProfile, sendSi
 import { storyTimeAt, timeNote } from './clock.js';
 import { checkLanguage } from './language.js';
 import { readTag } from './tag.js';
-import { isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, pinsOf, printOf, putRecord, repliesSince, saveChat, stateBefore } from './store.js';
+import { anchorOf, sourceLocator, isNarration, isOpening, isRead, lastReadBefore, lastUserBefore, pinsOf, printOf, putRecord, repliesSince, saveChat, stateBefore } from './store.js';
 
 let languageError = null;    // напоминание при следующем чтении того же чата
 let job = null;                 // { index, ctl }
@@ -29,12 +29,14 @@ const REQUIRED = ['NOW', 'HIM'];
 export function missingOf(sections, modSections = []) {
     return [...REQUIRED, ...modSections].filter(k => !(k in sections));
 }
-const history = [];             // последние чтения — для «У меня проблема!» (без текста, только устройство)
-export const readHistory = () => history.slice();
-const exchanges = [];           // три последних запроса к помощнику целиком — только для подробного журнала
-export const readExchanges = () => exchanges.slice();
-export function clearReadHistory() { history.length = 0; exchanges.length = 0; }
+export const readHistory = () => journalBuffer().history.slice();
+export const readExchanges = () => journalBuffer().exchanges.slice();
+export function clearReadHistory() {
+    const { history, exchanges } = journalBuffer();
+    history.length = 0; exchanges.length = 0;
+}
 function remember(entry) {
+    const { history } = journalBuffer();
     const d = new Date();
     entry.time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
     history.push(entry);
@@ -60,7 +62,6 @@ export function shapeOf(sections) {
         return `[${name}] ${keys}${vals.length ? ` (${vals.join(' ')})` : ''}`;
     }).join(' ') || 'пустой ответ';
 }
-const failed = new Map();       // номер ответа → причина
 const watchers = new Set();
 export const onReading = fn => watchers.add(fn);
 const ping = () => { for (const fn of watchers) { try { fn(); } catch (e) { console.error(e); } } };
@@ -71,7 +72,7 @@ export const readingNow = () => job?.index ?? null;
 const doneWatchers = new Set();
 export const onReadDone = fn => doneWatchers.add(fn);
 const done = info => { for (const fn of doneWatchers) { try { fn(info); } catch (e) { console.error(e); } } };
-export const failureOf = index => failed.get(index) || null;
+export const failureOf = index => journalBuffer().failed.get(index) || null;
 
 export function stopReading() {
     next = null;
@@ -104,20 +105,22 @@ export function readReply(index, { again = false } = {}) {
     }
     // идёт чтение более раннего ответа (помощник медленный, игрок пишет быстро): не выбрасываем почти готовый
     // запрос — дочитываем его, а этот ответ читаем сразу следом (новое чтение охватит всё с того места)
-    if (job && !again && job.index === index) return;     // этот ответ уже читается
+    if (job && !again && sourceLocator(ctx().chat)(job.anchor) === index) return;     // этот ответ уже читается
     if (job && !again && job.index < index) {
-        if (next !== index) log.event(`ответ #${index}: дочитываю #${job.index}, этот прочитаю сразу следом`, 'чтение');
-        next = index;
+        if (next?.index !== index) log.event(`ответ #${index}: дочитываю #${job.index}, этот прочитаю сразу следом`, 'чтение');
+        next = anchorOf(msg, index);
         return;
     }
     if (job) job.ctl.abort();
     next = null;
+    const { failed } = journalBuffer();
     failed.delete(index);
-    const mine = { index, ctl: new AbortController() };
+    const mine = { index, anchor: anchorOf(msg, index), scope: journalScope(), ctl: new AbortController() };
     job = mine;
     ping();
     run(index, mine.ctl.signal, mine)
         .catch(e => {
+            if (mine.scope !== journalScope()) return;
             if (mine.ctl.signal.aborted) { if (mine.entry && !mine.entry.error) mine.entry.error = 'отменено: чат перезагрузился или сменился'; log.warn(`ответ #${index}: чтение прервано — чат перезагрузился, сменился или пошёл новый ответ; дочитаю, когда всё успокоится`); return; }
             const why = reasonOf(e);
             failed.set(index, why);
@@ -133,7 +136,10 @@ export function readReply(index, { again = false } = {}) {
             ping();
             const later = next;
             next = null;
-            if (later != null) readReply(later);
+            if (later) {
+                const live = sourceLocator(ctx().chat)(later);
+                if (live >= 0) readReply(live);
+            }
         });
 }
 
@@ -182,16 +188,24 @@ function detailOf(state) {
 }
 
 async function run(index, signal, mine = {}) {
-    const c = ctx();
+    const stopped = () => signal.aborted || mine.scope !== journalScope();
     const lang = settings().lang;
     const profile = await resolveProfile(settings().profile);
+    if (stopped()) return;
     if (profile.error) throw new Error(profile.error);
 
+    const c = ctx();
+    index = sourceLocator(c.chat)(mine.anchor);
+    if (index < 0) return;
+    mine.index = index;
     const msg = c.chat[index];
     const chatId = c.getCurrentChatId?.();
-    const swipe = msg.swipe_id ?? 0;
     const print = printOf(msg.mes);
     const before = stateBefore(index);
+    // A reread starts before the reply. A missing or malformed optional section
+    // must not erase a good portrait already saved for this exact swipe.
+    const existing = msg.extra?.[ID]?.[print];
+    const previousTypes = existing?.swipe === (msg.swipe_id ?? 0) ? existing.state?.mods?.personality : null;
     const first = !before.ready;
     // всё с прошлого чтения — новое: все ответы и все скрытые строки основной модели за это время
     const lastRead = lastReadBefore(index);
@@ -202,7 +216,7 @@ async function run(index, signal, mine = {}) {
         if (m && !m.is_user && !m.is_system && !isOpening(i)) { const t = readTag(m.mes, lang); if (t) notes.push(t); }
     }
     const tag = readTag(msg.mes, lang);
-    const langSlip = languageError?.chat === (chatId ?? c.chat) && languageError.lang === lang;
+    const langSlip = languageError?.chat === mine.scope && languageError.lang === lang;
     const mods = activeModules();
     const types = mods.some(m => m.section === 'TYPES');
 
@@ -214,6 +228,7 @@ async function run(index, signal, mine = {}) {
     // карточка и персона целиком — в первом чтении, раз в FULL_EVERY чтений и сразу после их правки
     let full = first || (before.turn || 0) - (before.full?.turn || 0) >= FULL_EVERY - 1;
     const sources = await gatherSources(index, Math.max(first ? 20 : depth, need), newFrom, { full, types });
+    if (stopped()) return;
     const tasks = mods.map(m => ({ section: m.section, task: call(m, 'ask', {
         state: before, mod: modState(before, m), first, pins: pinsOf(m.id), sources, lang, langSlip,
     }, '') })).filter(t => t.task);
@@ -233,11 +248,13 @@ async function run(index, signal, mine = {}) {
     remember(entry);
     const exchange = { time: entry.time, index, model, messages, text: null, error: '' };
     mine.exchange = exchange;
+    const { exchanges } = journalBuffer();
     exchanges.push(exchange);
     if (exchanges.length > 3) exchanges.shift();
     const t0 = Date.now();
     const ask = (msgs, why) => sendSide(profile, msgs, signal, 4000, { source: 'помощник', reason: `ответ #${index}${why}` });
     let text = await ask(messages, '');
+    if (stopped()) { entry.error = 'отменено'; return; }
     let sections = parseSections(text);
     const modSections = mods.filter(m => !m.optional && tasks.some(t => t.section === m.section)).map(m => m.section);
     // сломанный или неполный ответ (нет секций вовсе или нет обязательных) — один повтор с напоминанием о формате
@@ -249,6 +266,7 @@ async function run(index, signal, mine = {}) {
         again[again.length - 1].content += `\n\nYour previous reply ${none ? 'did not use the sections' : `had no ${missing.map(k => `[${k}]`).join(', ')} section`}. Reply again with every section header exactly as described, even when a section has nothing new (write the header and "same"), and nothing else: no thinking, no comments.`;
         if (types) again.at(-1).content += '\n' + RETRY;
         text = await ask(again, ', повтор');
+        if (stopped()) { entry.error = 'отменено'; return; }
         sections = parseSections(text);
         missing = missingOf(sections, modSections);
     }
@@ -269,7 +287,7 @@ async function run(index, signal, mine = {}) {
     if (settings().lang !== lang) throw new Error('язык изменился во время чтения, нажмите «Повторить»');
     const { accepted, wrong, hasCoreText } = checkLanguage(sections, lang);
     if (wrong.length) {
-        languageError = { chat: chatId ?? c.chat, lang };
+        languageError = { chat: mine.scope, lang };
         if (!hasCoreText && wrong.some(key => !key.startsWith('TYPES.') && (first || !key.startsWith('PSY.')))) {
             throw new Error(`заметки не на выбранном языке (${wrong.join(', ')}), нажмите «Повторить»`);
         }
@@ -280,20 +298,26 @@ async function run(index, signal, mine = {}) {
     if (wrong.length) after.last.skipped.push(`другой язык: ${wrong.join(', ')}`);
     if (storyNow != null) after.time = storyNow;
 
+    if (previousTypes && !types) after.mods.personality = structuredClone(previousTypes);
     for (const m of mods) {
         const lines = sections[m.section] || [];
-        const notes = call(m, 'apply', { state: after, mod: modState(after, m), lines, first, lang, sources, index, pins: pinsOf(m.id) }, []);
+        const notes = call(m, 'apply', { state: after, mod: modState(after, m), lines, first, lang, sources, index, previousTypes, pins: pinsOf(m.id) }, []);
         if (Array.isArray(notes)) after.last.mods.push(...notes.map(x => ({ ...x, module: m.id })));
     }
 
     // пока помощник думал, ответ могли пролистать, удалить или переписать
     // другие расширения перезагружают чат (новые объекты сообщений) — сверяем чат, свайп и текст, а не сам объект
     const cc = ctx();
-    const now = cc.chat?.[index];
-    if ((chatId && cc.getCurrentChatId?.() !== chatId) || !now || now.is_user || (now.swipe_id ?? 0) !== swipe || printOf(now.mes) !== print) {
+    const liveIndex = sourceLocator(cc.chat || [])(mine.anchor);
+    const now = cc.chat?.[liveIndex];
+    if (stopped() || (chatId && cc.getCurrentChatId?.() !== chatId) || !now) {
         log.warn(`ответ #${index} сменился, пока помощник читал — результат не записан`);
         entry.error = 'ответ сменился, пока помощник читал';
         return;
+    }
+    if (index !== liveIndex) {
+        log.event(`Ответ #${index} переместился на #${liveIndex}. Сохраняю чтение на исходном сообщении.`, 'чтение');
+        index = mine.index = entry.index = exchange.index = liveIndex;
     }
     putRecord(now, print, after);
     entry.ok = true;

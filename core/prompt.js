@@ -8,11 +8,11 @@
 import { BOUNDARY, TRAIT_RULE } from '../modules/personality/prompts.js';
 import { BASIS, KINDS, SHIFTS, TRAITS, covers, liveOpen, recentClosed, soreSpots } from './engine.js';
 import { promptLanguage } from './language.js';
+import { journalBuffer } from './log.js';
 
 /** Что последним ушло основной модели — для подробного журнала */
-const sent = { state: '', rule: '' };
-export const rememberPrompts = (state, rule) => { sent.state = state; sent.rule = rule; };
-export const lastPrompts = () => ({ ...sent });
+export const rememberPrompts = (state, rule) => { journalBuffer().prompts = { state, rule }; };
+export const lastPrompts = () => ({ ...journalBuffer().prompts });
 
 /** {{char}} и {{user}} в текстах модулей → имена */
 export const names = (t, char, user) => String(t).replace(/\{\{char\}\}/gi, char).replace(/\{\{user\}\}/gi, user);

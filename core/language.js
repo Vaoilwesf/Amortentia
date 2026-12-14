@@ -21,7 +21,7 @@ const TEXT_FIELDS = {
     OPEN: { add: [2], done: [1], dropped: [1], broken: [1], changed: [1] },
     TRAITS: { add: [2], changed: [1], removed: [1] },
     FACTS: { fact: [0] },
-    TYPES: { choice: [6, 7, 8], signal: [5, 6], portrait: [3, 4, 5, 6], link: [5] },
+    TYPES: { pattern: [2, 3], choice: [6, 7, 8], signal: [5, 6], portrait: [3, 4, 5, 6], link: [5] },
     PSY: {
         attach: [1], conflict: [0], defenses: [0], needs: [0], triggers: [0], soothe: [0], contexts: [0],
         doubt: [1], emotion: [1, 3, 6], trust: [0, 1], load: [0], motive: [1, 2],

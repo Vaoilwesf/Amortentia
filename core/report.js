@@ -8,12 +8,13 @@
  * В обоих: ключи, ссылки, адреса, пути и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.
  */
 import { ID, TITLE, VERSION, ctx, shortName } from './const.js';
-import { clearLog, logEntries } from './log.js';
+import { clearLog, logEntries, journalScope } from './log.js';
 import { allModules } from './modules.js';
 import { settings } from './settings.js';
-import { clearReadHistory, readExchanges, readHistory } from './reader.js';
+import { readExchanges, readHistory } from './reader.js';
 import { lastPrompts } from './prompt.js';
-import { isNarration, isOpening, lastBotIndex, lastReadBefore, recordOf, repliesSince, stateNow } from './store.js';
+import { isNarration, isOpening, lastBotIndex, lastReadBefore, pinsOf, recordOf, repliesSince, stateNow } from './store.js';
+import { profile } from '../modules/personality/model.js';
 import { readTag } from './tag.js';
 
 // #region Чистка
@@ -105,9 +106,8 @@ const indent = t => String(t).split('\n').map(l => `    ${l}`).join('\n');
 export const journalSize = () => ({ notes: logEntries().length, reads: readHistory().length });
 
 /** «Очистить журнал»: записи, чтения и сохранённые запросы — чтобы следующий файл был только про новую проблему */
-export function clearJournal() {
-    clearLog();
-    clearReadHistory();
+export function clearJournal(all = false) {
+    clearLog(all);
 }
 
 /** Психология без текста: сколько чего и с каким основанием */
@@ -117,7 +117,18 @@ function psyShape(m) {
     return `психология: портрет ${p || '—'} · чувств ${(m.emotions || []).length}${phases ? ` (${phases}; * — выведено)` : ''} · доверие по темам ${Array.isArray(m.trust) ? m.trust.length : m.trust ? 1 : 0} · нагрузка ${m.load ? 'есть' : 'нет'} · мотивов ${(m.motives || []).length} · не установлено ${(m.unknown || []).length} · рамок ${(m.continuity || []).length}`;
 }
 
+function typeShape(m, chat) {
+    try {
+        const pins = pinsOf('personality');
+        const count = actor => profile(m, actor, chat, pins).scenes.length;
+        return `типы личности: сцен в снимке ${m.scenes.length} · учтено у персонажа ${count('char')} · у персоны ${count('user')} · исключено сообщений ${Object.keys(pins.excluded || {}).length}`;
+    } catch { return 'типы личности: не удалось разобрать снимок'; }
+}
+
 export async function buildReport({ detail = settings().reportDetail } = {}) {
+    const scope = journalScope();
+    const version = await stVersion();
+    if (scope !== journalScope()) throw new Error('Чат сменился во время выгрузки журнала.');
     const c = ctx();
     const s = settings();
     const cm = c.extensionSettings?.connectionManager;
@@ -126,9 +137,9 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
     const lines = [];
     const add = (...x) => lines.push(...x);
 
-    add(`${TITLE} (${ID}) — журнал для разработчика`,
+    add(`${TITLE} (${ID}) — журнал текущего чата для разработчика`,
         `Создан: ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-        `Версия расширения: ${VERSION} · SillyTavern: ${await stVersion()}`,
+        `Версия расширения: ${VERSION} · SillyTavern: ${version}`,
         `Журнал: ${detail ? 'ПОДРОБНЫЙ — с историей чата и запросами к помощнику целиком' : 'обычный — без переписки, карточки, персоны и текста ответов помощника'}. Ключи, ссылки, адреса и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.`,
         `Браузер: ${browserName()}`,
         `Экран: ${innerWidth}×${innerHeight}, масштаб ${devicePixelRatio || 1}${matchMedia?.('(pointer: coarse)').matches ? ', сенсорный' : ''} · вид окна: ${s.look === 'theme' ? 'тема таверны' : 'Smoked Glass'}`,
@@ -169,6 +180,7 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
             ...(l.partial?.length ? [`последнее чтение неполное: нет ${l.partial.map(k => `[${k}]`).join(', ')}`] : []),
             `в архиве (не в заметке): открытого ${st.archive?.open?.length || 0} · черт ${st.archive?.traits?.length || 0} · фактов ${st.archive?.facts?.length || 0}`,
             ...(st.mods?.psychology ? [psyShape(st.mods.psychology)] : []),
+            ...(st.mods?.personality ? [typeShape(st.mods.personality, chat)] : []),
             ...(st.legacy ? [`перенесено из 0.3: стадия ${st.legacy.stage} · ${st.legacy.close}/${st.legacy.attr}/${st.legacy.tension}`] : []),
             '');
     } else add('[Память пары сейчас]', 'ещё не прочитана', '');
@@ -188,7 +200,8 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
     const hh = at => { const d = new Date(at); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':'); };
     for (const n of notes) {
         // изменения памяти и запросы с ответами — это текст ролевой: в обычном журнале только сами строки, без текста
-        const text = n.level === 'event' && n.source === 'память' && !detail ? 'текст — только в подробном журнале' : n.text;
+        const text = n.level === 'event' && ['память', 'психология', 'типы личности'].includes(n.source) && !detail
+            ? 'текст — только в подробном журнале' : n.text;
         add(`${hh(n.at)} ${n.level === 'error' ? 'ОШИБКА ' : n.level === 'warn' ? 'внимание ' : ''}${n.source}: ${text}`);
         if (detail && n.data) add(...n.data.split('\n').slice(0, 400).map(l => `    ${l}`));
     }
@@ -223,7 +236,7 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
 
         if (st.ready && st.mods && Object.keys(st.mods).length) add('[Модули — их состояние]', indent(JSON.stringify(st.mods, null, 2)), '');
         const pins = c.chatMetadata?.[ID]?.pins;
-        if (pins && Object.values(pins).some(p => Object.keys(p?.portrait || {}).length)) add('[Закреплено вручную в этом чате]', indent(JSON.stringify(pins, null, 2)), '');
+        if (pins && Object.values(pins).some(p => Object.keys(p?.portrait || {}).length || Object.keys(p?.excluded || {}).length)) add('[Закреплено и исключено вручную в этом чате]', indent(JSON.stringify(pins, null, 2)), '');
 
         add('[Запросы к помощнику — три последних целиком, старые сверху]');
         const ex = readExchanges();

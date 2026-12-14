@@ -9,7 +9,7 @@ import { listProfiles, resolveProfile, sendSide, reasonOf } from '../core/side.j
 import { clearJournal, downloadReport } from '../core/report.js';
 
 const portraitSettings = [
-    ['personalityPercent', 'Показывать проценты', 'Доли на кольцах после шести сцен у каждого героя.'],
+    ['personalityPercent', 'Показывать проценты', 'Кольцо появится у каждого героя, когда у него наберётся шесть сцен.'],
     ['personalityInfluence', 'Влияние на отыгрыш', 'Только для персонажа бота. Персона остаётся за игроком.'],
 ];
 
@@ -86,7 +86,7 @@ export function formHtml(where) {
             <label class="checkbox_label rl-check-label"><input type="checkbox" data-set="reportDetail" ${s.reportDetail ? 'checked' : ''}><span>Подробно — с историей чата и запросами к помощнику</span></label>
             <div class="rl-set-btns">
                 <button type="button" class="menu_button rl-btn" data-rl-set="report">${icon('fa-triangle-exclamation')}У меня проблема!</button>
-                <button type="button" class="menu_button rl-btn" data-rl-set="clear">${icon('fa-broom')}Очистить журнал</button>
+                <button type="button" class="menu_button rl-btn" data-rl-set="clear">${icon('fa-broom')}Очистить журнал чата</button>
             </div>
             <small class="rl-set-note">Скачается файл для разработчика: настройки, модели, как прошли чтения, ошибки. Ключей, ссылок и названий профилей в нём нет, имена заменены на {{char}} и {{user}}. С галочкой «Подробно» в файл попадёт и текст ролевой.</small>
         </section>
@@ -147,7 +147,10 @@ export function bindForm(root) {
         else if (act?.dataset.rlSet === 'refresh') fillProfiles(root);
         else if (act?.dataset.rlSet === 'ping') ping(root);
         else if (act?.dataset.rlSet === 'report') downloadReport().catch(err => console.error('[Amortentia] журнал не собрался', err));
-        else if (act?.dataset.rlSet === 'clear') { clearJournal(); window.toastr?.info?.('Журнал очищен', 'Амортенция'); }
+        else if (act?.dataset.rlSet === 'clear' && window.confirm('Очистить журнал этого чата в браузере? Переписка и портреты сохранятся.')) {
+            clearJournal();
+            window.toastr?.info?.('Журнал чата очищен', 'Амортенция');
+        }
     });
 }
 

@@ -9,7 +9,7 @@
  *  3. Запись ложится на ответ по отпечатку текста → инфоблок, окно и следующий скрытый блок берут её оттуда.
  */
 import { ID, PROMPT_RULE, PROMPT_STATE, TITLE, VERSION, ctx, shortName } from './core/const.js';
-import { catchErrors, log } from './core/log.js';
+import { catchErrors, log, journalScope, forgetChatLog, renameChatLog } from './core/log.js';
 import { isActive, onSettings, settings } from './core/settings.js';
 import { activeModules, allModules, call, modState, register } from './core/modules.js';
 import { buildInject, lastPrompts, names, rememberPrompts } from './core/prompt.js';
@@ -275,7 +275,7 @@ function onMessageEdited(index) {
 /** Чат открыли или перезагрузили (другие расширения перезагружают его, вставляя конспекты): прерванное чтение — догнать */
 let chatSeen = null;
 function onChatChanged() {
-    const id = ctx().getCurrentChatId?.() ?? null;
+    const id = journalScope();
     // тот же чат перезагрузили (Mnema вставила конспект и т. п.): идущее чтение не обрываем — оно сверит текст само
     const reload = id != null && id === chatSeen;
     chatSeen = id;
@@ -343,6 +343,8 @@ function init() {
     on(E.MESSAGE_SWIPED, index => { if (isActive()) log.event(`свайп ответа #${index}: память берётся с того варианта, что на экране`, 'событие'); onChanged(); });
     on(E.MESSAGE_DELETED, () => { if (isActive()) log.event('сообщение удалено: память откатилась к последнему оставшемуся прочитанному ответу', 'событие'); onChanged(); });
     on(E.CHAT_CHANGED, onChatChanged);
+    on(E.CHAT_DELETED, forgetChatLog);
+    on(E.CHAT_RENAMED, renameChatLog);
     on(E.CHAT_COMPLETION_PROMPT_READY, onChatPrompt);
     on(E.GENERATE_AFTER_COMBINE_PROMPTS, onTextPrompt);
     for (const evt of [E.CHARACTER_MESSAGE_RENDERED, E.USER_MESSAGE_RENDERED, E.MESSAGE_UPDATED, E.MORE_MESSAGES_LOADED]) on(evt, scheduleRender);

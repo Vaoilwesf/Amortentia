@@ -1,4 +1,5 @@
 import { ctx, esc, icon } from '../../core/const.js';
+import { sourceLocator } from '../../core/store.js';
 import { settings } from '../../core/settings.js';
 import { profile, keyOf, actors } from './model.js';
 
@@ -65,7 +66,7 @@ export function heading(p, t, label) {
         if (!more.length) return lead;
         return lead + t(', смешанный с ', ', mixed with ') + joinList(list.map(v => t(instrumental(v), v)), t);
     }
-    if (more.length) return t('Повторяются черты · ', 'Recurring patterns · ') + joinList(list, t);
+    if (more.length) return t('Предварительно — ', 'Tentative — ') + joinList(list, t);
     return p.styles.some(x => x.review) ? t('Пересматриваю вывод', 'Reassessing the pattern') : t('Собираю наблюдения', 'Gathering observations');
 }
 
@@ -73,17 +74,17 @@ function card(p, actor, name, en, t, show) {
     const label = k => dictionary[k][en ? 1 : 0];
     const n = p.scenes.length;
     const last = p.scenes.at(-1);
-    const chart = show && n >= 6 && p.styles.length;
+    const chart = show && n >= 6;
     const prose = p.summaries.slice().reverse();
     const mixed = prose.find(s => s.codes.length > 1 && (!p.leader || s.codes.includes(p.leader)));
-    const main = mixed || prose.find(s => !p.leader || s.codes.includes(p.leader));
-    const why = t('Почему такой вывод', 'Why this reading');
+    const main = p.pattern || mixed || prose.find(s => !p.leader || s.codes.includes(p.leader));
+    const why = t('Наблюдения по сценам', 'Scene evidence');
     const fold = (id, title, content) => '<details data-am-person="' + actor + '-' + id + '"><summary>' + title
         + icon('fa-chevron-down') + '</summary><div class="amt-inside">' + content + '</div></details>';
     const controls = (x, restore = false) => '<div class="amt-actions"><button type="button" data-am-source="' + x.index + '">'
         + t('Сообщение', 'Message') + ' #' + x.index + '</button><button type="button" data-rl-act="personality:exclude" data-key="'
         + esc(keyOf(x)) + '">' + (restore ? t('Вернуть', 'Restore') : t('Исключить', 'Exclude')) + '</button></div>';
-    const sceneList = (code = '') => p.scenes.slice().reverse().map(scene => {
+    const sceneList = (code = '', scenes = p.scenes) => scenes.slice().reverse().map(scene => {
         const items = scene.choices.filter(x => !code || x.signals.some(z => z.code === code));
         return items.map(x => {
             const notes = x.signals.filter(z => !code || z.code === code).map(z => {
@@ -111,21 +112,26 @@ function card(p, actor, name, en, t, show) {
         return fold(k, title, '<p>' + dictionary[k][en ? 4 : 3] + '</p>'
             + (text ? '<p>' + esc([text.text, ...text.details].join(' · ')) + '</p>' : '') + sceneList(k));
     };
-    const recent = last?.choices.map(x => x.text).join(' · ');
+    const earlier = p.scenes.slice(0, -3);
+    const history = sceneList('', p.scenes.slice(-3)) + (earlier.length
+        ? fold('earlier', '<span>' + t('Раньше', 'Earlier') + ' · ' + earlier.length + '</span>', sceneList('', earlier)) : '');
+    const pending = n
+        ? t('Пока собираю наблюдения. Для общего вывода нужно сопоставить несколько реплик.', 'Gathering observations across messages before drawing a conclusion.')
+        : t('Здесь появятся наблюдения по игре после первого самостоятельного выбора.', 'Observations will appear after the first independent choice in play.');
     const role = actor === 'char' ? t('Персонаж', 'Character') : t('Персона', 'Persona');
-    const active = p.styles.filter(x => last?.votes[x.code] === 'support').map(x => label(x.code));
+    const active = p.styles.filter(x => x.repeated && last?.votes[x.code] === 'support').map(x => label(x.code));
     return '<article class="amt-card"><header><span class="amt-avatar">' + esc(Array.from(name)[0]?.toUpperCase() || '·')
         + '</span><div><small>' + role + '</small><strong>' + esc(name) + '</strong></div>'
         + (chart ? ring(p, t) : '<span class="amt-count">' + t('Сцен', 'Scenes') + ' · ' + n + '</span>')
-        + '</header><div class="amt-headline">' + heading(p, t, label) + '</div>'
-        + (main ? '<p>' + esc(main.text) + '</p>' : '')
-        + (recent ? '<div class="amt-now"><small>' + t('Последний выбор', 'Latest choice') + '</small>' + esc(recent)
-            + (active.length ? '<small>' + cap(active.join(' · ')) + '</small>' : '') + '</div>'
-            : '<p>' + t('Здесь появятся наблюдения по игре после первого самостоятельного выбора.', 'Observations will appear after the first independent choice in play.') + '</p>')
+        + '</header>'
+        + (main ? '<p class="amt-portrait">' + esc(main.text) + '</p>' : '<p class="amt-pending">' + pending + '</p>')
+        + (main?.nuance ? '<div class="amt-now"><small>' + t('Динамика и границы', 'Changes and limits') + '</small>' + esc(main.nuance) + '</div>' : '')
+        + (p.styles.some(x => x.repeated || x.review) ? '<div class="amt-headline">' + heading(p, t, label) + '</div>' : '')
+        + (active.length ? '<small class="amt-recent">' + t('В последней сцене', 'Latest scene') + ' · ' + active.join(' · ') + '</small>' : '')
         + p.styles.map(row).join('')
         + (chart && p.parts.neutral ? '<div class="amt-neutral">' + dot('neutral') + '<span>' + cap(label('neutral')) + '</span><b>' + p.parts.neutral + '%</b></div>' : '')
         + (p.worth.S >= 2 ? row(p.worth) : '')
-        + (n ? fold('why', '<span>' + why + '</span>', sceneList()) : '')
+        + (n ? fold('why', '<span>' + why + '</span>', history) : '')
         + (p.excluded.length ? fold('removed', '<span>' + t('Исключённые сообщения', 'Excluded messages') + '</span>',
             [...new Map(p.excluded.map(x => [x.id, x])).values()].map(x => controls(x, true)).join('')) : '')
         + '</article>';
@@ -134,11 +140,12 @@ function card(p, actor, name, en, t, show) {
 export function panel({ mod, pins, names = {}, lang }) {
     const en = lang === 'en', t = (ru, eng) => en ? eng : ru;
     const s = settings(), c = ctx();
-    const cards = actors.map(a => card(profile(mod, a, c.chat || [], pins), a, names[a] || (a === 'char' ? c.name2 : c.name1) || '·', en, t, s.personalityPercent));
-    return { title: t('Типы личности', 'Personality types'), html: '<div class="amt-wrap"><div class="amt-caption">'
-        + (s.personalityInfluence ? t('Влияние на персонажа включено', 'Character guidance enabled') : t('Только наблюдение', 'Observation only'))
+    const chat = c.chat || [], locate = sourceLocator(chat);
+    const cards = actors.map(a => card(profile(mod, a, chat, pins, locate), a, names[a] || (a === 'char' ? c.name2 : c.name1) || '·', en, t, s.personalityPercent));
+    return { title: t('Психологический портрет', 'Psychological portrait'), html: '<div class="amt-wrap"><div class="amt-caption">'
+        + (s.personalityInfluence ? t('Влияние на персонажа включено', 'Character guidance enabled') : t('Типы личности · Только наблюдение', 'Personality types · Observation only'))
         + '</div><div class="amt-grid">' + cards.join('') + '</div><div class="amt-hint">'
         + t('Учитываются последние 12 сцен с выбором каждого героя. Нажми на тип, чтобы увидеть его смысл и основания.', 'Each portrait uses up to 12 recent scenes with a choice. Open a type for its meaning and evidence.')
-        + (s.personalityPercent ? t(' С шести сцен кольцо показывает доли. Два проявления в одной сцене делят её поровну. Дробь рядом с типом учитывает каждую сцену целиком.', 'After six scenes the ring shows shares. Two patterns split one scene equally. Counts include each supporting scene in full.') : '')
+        + (s.personalityPercent ? t(' Кольцо появляется после шести сцен. Два проявления в одной сцене делят её поровну. Счётчик рядом с типом учитывает каждую сцену целиком.', 'After six scenes the ring shows shares. Two patterns split one scene equally. Counts include each supporting scene in full.') : '')
         + '</div></div>' };
 }
