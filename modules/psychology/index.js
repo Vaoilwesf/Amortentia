@@ -430,7 +430,7 @@ export function panel({ state, mod: m, pins = {}, lang = 'ru' }) {
 
     const field = (k, name, value, tall = false) => `<label class="am-psy-field"><span>${name}</span><textarea name="${k}" rows="${tall ? 3 : 2}">${esc(value || '')}</textarea></label>`;
     const a = portrait.attach || {};
-    const edit = `<details class="am-psy-edit"><summary>${icon('fa-pen')}${t('Поправить портрет', 'Edit portrait')}</summary>
+    const edit = `<details class="am-psy-edit"><summary>${icon('fa-pen')}${t('Уточнить реакции персонажа', 'Edit character responses')}</summary>
         <label class="am-psy-field"><span>${t('Привязанность', 'Attachment')}</span><select name="style" class="am-select">${Object.entries(ATTACH).map(([id, x]) => `<option value="${id}"${(a.style || 'unknown') === id ? ' selected' : ''}>${t(x.label, x.en)}</option>`).join('')}</select></label>
         ${field('how', t('Как проявляется у него', 'How this shows up'), a.how, true)}
         ${Object.entries(titles).filter(([k]) => k !== 'attach').map(([k, name]) => field(k, name, portrait[k]?.text)).join('')}
@@ -449,7 +449,7 @@ export function panel({ state, mod: m, pins = {}, lang = 'ru' }) {
             ${mod.load ? row(t('Нагрузка', 'Pressure'), esc(cap(mod.load.text))) : ''}${trust}
             ${motives ? `${label(t('Чего хочет и что мешает', 'Wishes and obstacles'))}${motives}` : ''}
             ${unknown ? `${label(t('Не установлено', 'Not established'))}${unknown}` : ''}
-            ${portraitRows ? `${label(t('Портрет', 'Portrait'))}${portraitRows}` : ''}
+            ${portraitRows ? `${label(t('Потребности и реакции', 'Needs and responses'))}${portraitRows}` : ''}
             ${edit}`,
     };
 }
@@ -499,7 +499,7 @@ export default {
     id: 'psychology',
     title: 'Психология',
     icon: 'fa-brain',
-    about: 'Его психология: портрет, чувства с причинами, нагрузка, доверие, мотивы и противоречия — основная модель получает их как контекст, а слова и поступки выбирает сама',
+    about: 'Чувства, потребности и реакции персонажа. Здесь можно уточнить и закрепить важные детали для отыгрыша.',
     defaultOn: true,
     section: 'PSY',
     init,

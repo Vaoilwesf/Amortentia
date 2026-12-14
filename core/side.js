@@ -6,9 +6,9 @@
  * Профиль: «auto» — тот, что сейчас выбран в Connection Manager; если профилей нет — текущее подключение
  * таверны напрямую (generateRaw). Выбранный, но удалённый профиль — ошибка, а не тихий переход на другую модель.
  */
-import { printOf } from './store.js';
+import { printOf, sourceStamp } from './store.js';
 import { ctx } from './const.js';
-import { log, logEvent } from './log.js';
+import { log, logEvent, journalScope } from './log.js';
 
 export const redactChoices = s => s?.replace(/^(.*?\bchoice\s*[:=])([^\r\n]*)/gim, (_, head, row) => {
     const parts = row.split('|').map(v => v.trim());
@@ -105,6 +105,7 @@ const cut = (t, n) => { const s = clean(t); return s.length > n ? `${s.slice(0, 
  */
 export function storyText(t) {
     return String(t || '')
+        .replace(/<(backstage|thinking|think|analysis|reasoning|script|style|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
         .replace(/\[(?:OOC|ООС)\s*\|[^\]]*\]/gi, ' ')
         .replace(/\[(?:OOC|ООС)\s*:\s*([^\]]*)\]/gi, (_, x) => `(out of character: ${x.trim()})`)
         .replace(/^[ \t]*(?:OOC|ООС)\s*:\s*(.+)$/gim, (_, x) => `(out of character: ${x.trim()})`)
@@ -171,7 +172,7 @@ export async function gatherSources(upTo, depth = 10, newFrom = null, { full = t
             const clipped = body !== clean(m.mes);
             const eligible = firstUser >= 0 && m.i >= firstUser && !m.is_system && !narr(m)
                 && !/\((?:out of character|ooc|оос)\s*[:|]/i.test(body);
-            const source = { id, actor, print, swipe, cue, eligible, fresh, body, clipped, index: m.i };
+            const source = { id, actor, print, swipe, cue, eligible, fresh, body, clipped, index: m.i, stamp: sourceStamp(m) };
             line = `${fresh ? '[NEW] ' : ''}<source id="${id}" actor="${actor}" eligible="${eligible}" clipped="${clipped}">${encode(speaker)}: ${encode(body)}</source>`;
             if (!fresh && !latest && total + line.length > depth * LIMIT.perMsg && parts.length) break;
             evidence.set(id, source);
@@ -266,8 +267,11 @@ export function hintFor(why) {
  * @param {{ source?: string, reason?: string }} [o] кто спрашивает и почему — строка журнала
  */
 export async function sendSide(profile, messages, signal, maxTokens = 4000, { source = 'помощник', reason = 'запрос' } = {}) {
+    const scope = journalScope();
+    const cancelled = () => signal?.aborted || journalScope() !== scope;
     let profileId = profile?.id || '';
     const svc = profileId ? await service() : null;
+    if (cancelled()) throw new Error('запрос отменён');
     if (profileId && !svc && canDirect()) { log.warn('Connection Manager выключен — помощник идёт через текущее подключение таверны', source); profileId = ''; }
     const fail = why => { log.error(`${reason}: запрос не отправлен — ${why}`, source); return new Error(why); };
     if (profileId && !svc) throw fail('Connection Manager недоступен');
@@ -298,6 +302,7 @@ export async function sendSide(profile, messages, signal, maxTokens = 4000, { so
         const t = Date.now();
         try {
             const r = await ask(msgs, n);
+            if (cancelled()) throw new Error('запрос отменён');
             const ms = Date.now() - t;
             const thoughts = r.reasoning ? ` · размышления ${r.reasoning.length} знаков` : '';
             if (meaningful(r.text)) {
@@ -311,7 +316,7 @@ export async function sendSide(profile, messages, signal, maxTokens = 4000, { so
             }
             return { empty: true, ms, reasoning: r.reasoning };
         } catch (e) {
-            if (!signal?.aborted) log.error(`${((Date.now() - t) / 1000).toFixed(1)} с · ${reasonOf(e)}`, source, e);
+            if (!cancelled()) log.error(`${((Date.now() - t) / 1000).toFixed(1)} с · ${reasonOf(e)}`, source, e);
             throw e;
         }
     };

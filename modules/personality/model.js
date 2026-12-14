@@ -1,5 +1,5 @@
 import { kv } from '../../core/engine.js';
-import { printOf, isNarration } from '../../core/store.js';
+import { sourceLocator } from '../../core/store.js';
 
 export const codes = 'psychopathic narcissistic schizoid paranoid depressive manic masochistic obsessive_compulsive hysterical'.split(' ');
 export const actors = ['char', 'user'];
@@ -9,14 +9,16 @@ export const allowedPair = pair => Array.isArray(pair) && pair.length === 2 && p
 const all = [...codes, 'self_worth'];
 const unique = xs => [...new Set(xs)];
 export const init = () => ({ seq: 0, scenes: [], summaries: [], cue: null });
-export const keyOf = x => [x.id, x.swipe, x.print].join(':');
-export function valid(x, chat) {
-    const m = chat[x.index];
-    return !!m && !m.is_system && !isNarration(m) && (m.is_user ? 'user' : 'char') === x.actor
-        && (m.swipe_id ?? 0) === x.swipe && printOf(m.mes) === x.print;
+// Stored keys are immutable. mN is a display/prompt address and can change on each reload.
+export const keyOf = x => x.key || [x.id, x.swipe, x.print].join(':');
+export const valid = (x, chat) => sourceLocator(chat)(x) >= 0;
+function resolveChoice(x, locate, chat) {
+    const index = locate(x);
+    if (index < 0) return null;
+    return { ...x, key: keyOf(x), id: 'm' + index, index, hidden: !!chat[index].is_system };
 }
 
-// Rebuild every vote from its currently visible sources, including after edits and exclusions.
+// Hidden story still counts. Deleted, edited, excluded or swiped-away evidence does not.
 function episode(id, choices) {
     const votes = {};
     for (const x of choices) {
@@ -84,15 +86,17 @@ export function sectors(scenes) {
     return Object.fromEntries(parts.map(x => [x.code, x.percent]));
 }
 
-export function profile(mod, actor, chat, pins = {}) {
+export function profile(mod, actor, chat, pins = {}, locate = sourceLocator(chat)) {
     const history = [], excluded = [];
     for (const scene of mod.scenes) {
-        const choices = scene.choices.filter(x => {
-            if (x.actor !== actor || !valid(x, chat)) return false;
-            if (!pins.excluded?.[keyOf(x)]) return true;
-            excluded.push(x);
-            return false;
-        });
+        const choices = [];
+        for (const x of scene.choices) {
+            if (x.actor !== actor) continue;
+            const source = resolveChoice(x, locate, chat);
+            if (!source) continue;
+            if (pins.excluded?.[keyOf(x)]) excluded.push(source);
+            else choices.push(source);
+        }
         if (choices.length) history.push(episode(scene.id, choices));
     }
     const scenes = history.slice(-12);
@@ -101,6 +105,9 @@ export function profile(mod, actor, chat, pins = {}) {
     const p = { scenes, styles, excluded, worth: rows.find(x => x.code === 'self_worth'),
         ...leadership(history), parts: sectors(scenes), summaries: [] };
     p.summaries = mod.summaries.filter(s => s.actor === actor && grounded(s, p));
+    const narrative = mod.patterns?.[actor];
+    const current = new Set(scenes.flatMap(s => s.choices.map(keyOf)));
+    if (narrative?.refs?.length >= 2 && narrative.refs.every(ref => current.has(ref))) p.pattern = narrative;
     return p;
 }
 
@@ -111,7 +118,7 @@ function grounded(s, p) {
     return matches.length >= 2 && s.refs.every(ref => matches.some(e => e.choices.some(c => keyOf(c) === ref)));
 }
 
-const prose = s => !!s && s !== 'none' && s.length <= 240 && !/[<>{}]/.test(s)
+const prose = (s, max = 240) => !!s && s !== 'none' && s.length <= max && !/[<>{}]/.test(s)
     && !/^(?:unknown|same|нет (?:данных|упоминаний)|not mentioned|no evidence)/i.test(s);
 const optional = s => s === 'none' ? '' : prose(s) ? s : '';
 const split = s => s.split('|').map(v => v.trim());
@@ -127,17 +134,24 @@ export function verified(body, excerpt) {
 
 export function merge(mod, lines, sources, chat, pins, lang, index, rejected = []) {
     const initial = !mod.started;
+    const locate = sourceLocator(chat);
+    const seen = new Set(mod.scenes.flatMap(e => e.choices.map(locate)).filter(i => i >= 0));
     const eligible = id => {
         const x = sources.evidence.get(id);
-        return x?.eligible && (initial || x.fresh) && valid(x, chat) ? x : null;
+        return x?.eligible && (initial || x.fresh) && locate(x) >= 0 ? x : null;
     };
-    const previous = profile(mod, 'char', chat, pins);
+    const previous = profile(mod, 'char', chat, pins, locate);
     const old = mod.scenes.at(-1);
     const batch = new Map(), pending = [], used = new Map();
     let last = -1, current = null, count = 0;
     for (const line of lines.slice(0, 100)) {
         const [kind, value] = kv(line);
         const f = split(value);
+        // Some providers omit context even when a literal, verifiable excerpt is present.
+        if (kind === 'choice' && f.length === 8 && ['visible', 'private'].includes(f[3])) {
+            const x = eligible(f[2]);
+            if (x && !verified(x.body, f[5]) && verified(x.body, f[4])) f.splice(4, 0, 'other');
+        }
         const [id, actor, ref, code, direction, basis, doubt] = f;
         if (kind === 'scene') {
             current = null;
@@ -150,33 +164,34 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
         } else if (kind === 'choice') {
             current = null;
             const e = batch.get(id), x = eligible(ref);
-            const issue = f.length !== 9 ? 'формат' : !belongs(x, e) ? 'границы сцены'
+            // Trailing purpose and alternative can be omitted. Never guess authorship or a quotation.
+            const issue = f.length < 7 || f.length > 9 ? 'формат' : !belongs(x, e) ? 'границы сцены'
                 : x.actor !== actor ? 'автор' : pins.excluded?.[keyOf(x)] ? 'исключено'
                 : !['visible', 'private'].includes(code) ? 'видимость'
-                : !contexts.includes(direction) ? 'контекст' : !verified(x.body, basis) ? 'цитата'
-                : !prose(doubt) ? 'описание' : mod.scenes.some(s => s.choices.some(c => c.id === ref)) ? 'повтор' : '';
+                : !verified(x.body, basis) ? 'цитата'
+                : !prose(doubt) ? 'описание' : seen.has(locate(x)) ? 'повтор' : '';
             if (issue) { rejected.push((x?.id || '?') + ' — ' + issue); continue; }
             const excerpts = used.get(ref) || [];
             const excerpt = normal(basis);
             if (excerpts.some(t => t.includes(excerpt) || excerpt.includes(t))
                 || e.choices.filter(c => c.actor === actor).length >= 2) continue;
             used.set(ref, [...excerpts, excerpt]);
-            current = { id: ref, index: x.index, print: x.print, swipe: x.swipe, actor, cue: x.cue,
-                context: direction, private: code === 'private', text: doubt, purpose: optional(f[7]),
+            current = { id: ref, index: x.index, print: x.print, swipe: x.swipe, stamp: x.stamp, actor, cue: x.cue,
+                context: contexts.includes(direction) ? direction : 'other', private: code === 'private', text: doubt, purpose: optional(f[7]),
                 alternative: optional(f[8]), lang, signals: [] };
             e.choices.push(current);
             count++;
         } else if (kind === 'signal') {
-            if (f.length !== 7 || !current || current.actor !== actor || current.id !== ref
+            if ((f.length !== 6 && f.length !== 7) || !current || current.actor !== actor || current.id !== ref
                 || !batch.get(id)?.choices.includes(current) || !all.includes(code)
                 || !['support', 'counter', 'ambiguous'].includes(direction) || !prose(basis)
                 || current.signals.length >= 4) continue;
             current.signals.push({ code, direction, basis, doubt: optional(doubt) });
-        } else if (['portrait', 'link', 'cue'].includes(kind)) pending.push([kind, f]);
+        } else if (['portrait', 'link', 'cue', 'pattern'].includes(kind)) pending.push([kind, f]);
     }
     mod.cue = null;
-    if (!count) return 0;
-    mod.started = true;
+    if (!count && !pending.some(([kind]) => kind === 'pattern')) return 0;
+    if (count) mod.started = true;
     for (const entry of batch.values()) {
         if (!entry.choices.length) continue;
         const scene = entry.prior || { id: ++mod.seq, choices: [] };
@@ -192,7 +207,24 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
     // Two extra episodes to reconstruct a leadership change at the window boundary.
     const retain = new Set(actors.flatMap(a => mod.scenes.filter(e => e.choices.some(x => x.actor === a)).slice(-14)));
     mod.scenes = mod.scenes.filter(e => retain.has(e));
-    const profiles = Object.fromEntries(actors.map(a => [a, profile(mod, a, chat, pins)]));
+    // Retain original votes and anchors for recounts. Compact older explanations
+    // in the new snapshot only; historical snapshots keep their own detail.
+    const short = (s, n) => s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…';
+    for (const actor of actors) {
+        const episodes = mod.scenes.filter(s => s.choices.some(x => x.actor === actor));
+        for (const scene of episodes.slice(0, -4)) {
+            for (const x of scene.choices.filter(c => c.actor === actor)) {
+                x.text = short(x.text, 140);
+                delete x.alternative;
+                delete x.purpose;
+                for (const signal of x.signals) {
+                    signal.basis = short(signal.basis, 100);
+                    delete signal.doubt;
+                }
+            }
+        }
+    }
+    const profiles = Object.fromEntries(actors.map(a => [a, profile(mod, a, chat, pins, locate)]));
     for (const [kind, f] of pending) {
         const [actor, a, b, c, d, e] = f;
         if (!actors.includes(actor)) continue;
@@ -207,15 +239,33 @@ export function merge(mod, lines, sources, chat, pins, lang, index, rejected = [
             }
             continue;
         }
+        const choices = p.scenes.flatMap(x => x.choices);
+        const resolveRefs = value => {
+            const ids = unique(value.split(',').map(x => x.trim()));
+            const refs = ids.map(id => {
+                const x = sources.evidence.get(id);
+                const expected = sources.prior?.get(id) || (x && keyOf(x));
+                const found = choices.find(c => expected ? keyOf(c) === expected : c.id === id);
+                return found && keyOf(found);
+            });
+            return refs.every(Boolean) ? unique(refs) : [];
+        };
+        if (kind === 'pattern') {
+            if (f.length < 3 || f.length > 4 || !prose(b, 430)) continue;
+            const refs = resolveRefs(a);
+            if (refs.length < 2 || refs.length > 6 || choices.some(x => normal(x.text) === normal(b))) continue;
+            if (p.pattern && !refs.some(ref => [...used.keys()].some(id => keyOf(sources.evidence.get(id)) === ref))) continue;
+            mod.patterns ??= {};
+            mod.patterns[actor] = { refs, text: b, nuance: optional(c), lang };
+            continue;
+        }
         const link = kind === 'link';
         if (link ? f.length !== 6 || a === b || !['parallel', 'protects', 'contextual'].includes(c) || !prose(e)
             : f.length !== 7 || !prose(c)) continue;
-        const ids = unique((link ? d : b).split(',').map(x => x.trim()));
-        const choices = p.scenes.flatMap(x => x.choices);
-        const refs = ids.map(id => choices.find(x => x.id === id)).filter(Boolean).map(keyOf);
+        const refs = resolveRefs(link ? d : b);
         const summary = { actor, codes: link ? [a, b] : [a], refs, lang,
             text: link ? e : c, details: link ? [] : f.slice(4).map(optional).filter(Boolean) };
-        if (refs.length !== ids.length || !grounded(summary, p)) continue;
+        if (refs.length < 2 || !grounded(summary, p)) continue;
         mod.summaries = mod.summaries.filter(s => s.actor !== actor || s.codes.join() !== summary.codes.join());
         mod.summaries.push(summary);
     }

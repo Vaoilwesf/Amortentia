@@ -82,7 +82,7 @@ function render(resetScroll = false) {
         if (win.built !== 'settings') { body.innerHTML = winSettingsHtml(); bindWinSettings(body.querySelector('.am-settings')); win.built = 'settings'; }
         else syncWinSettings(body);
     } else if (win.tab === 'help') {
-        if (win.built !== 'help') { body.innerHTML = helpHtml(journalSize(), !!settings().reportDetail, win.status); win.built = 'help'; win.status = ''; }
+        if (win.built !== 'help') { body.innerHTML = helpHtml(journalSize(), !!settings().reportDetail, win.status); win.built = 'help'; }
         renderLive();
     } else {
         // раскрытые панели модулей переживают перерисовку
@@ -132,7 +132,8 @@ function renderLive() {
     box.querySelector('span').textContent = text;
     const size = journalSize();
     const meta = win.root.querySelector('.am-help-meta');
-    if (meta && !win.status) meta.textContent = !size.notes && !size.reads ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`;
+    if (meta) meta.textContent = win.status || (!size.notes && !size.reads ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`);
+    win.status = '';
     const clear = win.root.querySelector('[data-am="clear"]');
     if (clear) clear.disabled = !size.notes && !size.reads;
 }
@@ -213,7 +214,16 @@ export function openWindow(tab = 'rel') {
         if (a.dataset.am === 'close') close();
         else if (a.dataset.am === 'look') setSetting('look', settings().look === 'theme' ? 'glass' : 'theme');   // окно и строка перерисуются по onSettings
         else if (a.dataset.am === 'report') downloadReport().catch(err => console.error('[Amortentia] журнал не собрался', err));
-        else if (a.dataset.am === 'clear') { clearJournal(); win.status = 'Журнал очищен'; win.built = null; render(); }
+        else if (a.dataset.am === 'clear' || a.dataset.am === 'clear-all') {
+            const all = a.dataset.am === 'clear-all';
+            const message = all
+                ? 'Удалить журналы всех чатов в этом браузере, включая старый общий журнал? Переписка и портреты сохранятся.'
+                : 'Удалить журнал текущего чата в этом браузере? Переписка и портреты сохранятся.';
+            if (!window.confirm(message)) return;
+            clearJournal(all);
+            win.status = all ? 'Все журналы очищены' : 'Журнал этого чата очищен';
+            renderLive();
+        }
     });
     // аватар не загрузился — вместо картинки значок
     root.addEventListener('error', e => {

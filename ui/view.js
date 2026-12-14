@@ -166,7 +166,7 @@ function traitsCard(state, names, t) {
         return `<div class="am-who-head">${esc(name)}</div>${sorted.slice(0, SHOW_TRAITS).map(one).join('')}${more.length ? `<details class="am-more"><summary>${t('Ещё', 'More')} ${more.length}</summary>${more.map(one).join('')}</details>` : ''}`;
     };
     const html = group('him', names.char) + group('her', names.user);
-    return card(t('Личности и слабости', 'Traits and vulnerabilities'), t('Могут меняться', 'May change'), html || `<div class="am-empty">${t('Появятся после чтения карточки и сцен', 'Available after reading the card and scenes')}</div>`, 'am-traits-card');
+    return card(t('Черты и уязвимости', 'Traits and vulnerabilities'), t('Могут меняться', 'May change'), html || `<div class="am-empty">${t('Появятся после чтения карточки и сцен', 'Available after reading the card and scenes')}</div>`, 'am-traits-card');
 }
 
 function eventsCard(state, t) {
@@ -186,8 +186,8 @@ function eventsCard(state, t) {
     return card(t('События', 'Events'), t('Свежие сверху', 'Newest first'), html, 'am-events');
 }
 
-function modulesHtml(state, open, lang, names, early = false) {
-    const list = activeModules().filter(m => !early || m.id === 'personality').map(m => {
+function modulesHtml(state, open, lang, names, portraits = false) {
+    const list = activeModules().filter(m => (m.id === 'personality') === portraits).map(m => {
         const p = call(m, 'panel', { state, lang, names, mod: modState(state, m), pins: pinsOf(m.id) }, null);
         if (!p) return '';
         const isOpen = open?.has(m.id) ?? ['psychology', 'personality'].includes(m.id);
@@ -196,6 +196,7 @@ function modulesHtml(state, open, lang, names, early = false) {
             <div class="am-module-content">${p.html}</div>
         </details>`;
     }).filter(Boolean);
+    if (portraits) return list.length ? `<div class="am-section-gap am-portraits">${list.join('')}</div>` : '';
     return list.length ? `<div class="am-section-gap"><div class="am-eyebrow am-mod-eyebrow">${language(lang)('Модули', 'Modules')}</div><div class="am-modules">${list.join('')}</div></div>` : '';
 }
 
@@ -213,7 +214,7 @@ export function windowHtml(state, st, who, open = null) {
     const t = language(st.lang);
     const hero = pairHtml(state, st, who);
     const names = { char: who.char.name, user: who.user.name };
-    const modules = modulesHtml(state, open, st.lang, names, st.opening || !state.ready);
+    const modules = modulesHtml(state, open, st.lang, names, true);
     if (st.opening) return `${hero}<div class="am-section-gap">${card(t('С чего начнётся', 'Getting started'), '', `<div class="am-card-text">${t('Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и запишет, что между ними.', 'Amortentia starts with the first reply to your message. The helper skips the greeting and reads the card, persona and story to understand the relationship.')}</div>`)}</div>${modules}`;
     if (!state.ready) {
         const text = st.error ? `${t('Помощник не ответил', 'The helper did not respond')}: ${esc(st.error)}` : st.reading ? t('Помощник читает карточку, персону и историю. Это займёт немного времени.', 'The helper is reading the card, persona and story. This may take a moment.') : t('Последний ответ ещё не прочитан. Нажми «Прочитать сейчас» внизу.', 'The latest reply has not been read. Choose “Read now” below.');
@@ -222,10 +223,11 @@ export function windowHtml(state, st, who, open = null) {
     return `${hero}
         ${st.error ? `<div class="am-alert am-section-gap">${icon('fa-triangle-exclamation')}<span>${t('Последнее чтение не удалось', 'The last reading failed')}: ${esc(st.error)}. ${t('Ниже — прежняя память.', 'Previous notes are shown below.')}</span></div>` : ''}
         <div class="am-section-gap">${nowCard(state, t)}</div>
+        ${modules}
         <div class="am-two-cols am-section-gap">${himCard(state, st, who.char.name)}${herCard(state, who.user.name, t)}</div>
         <div class="am-two-cols am-section-gap">${openCard(state, names, t)}${traitsCard(state, names, t)}</div>
         <div class="am-section-gap">${eventsCard(state, t)}</div>
-        ${modules}`;
+        ${modulesHtml(state, open, st.lang, names)}`;
 }
 
 /** Окно без данных: расширение выключено, нет чата или групповой чат */
@@ -256,7 +258,7 @@ export function footOf(v, tab) {
 export function helpHtml(size, detail, status = '') {
     const empty = !size.notes && !size.reads;
     return `<div class="am-help">
-        <section class="am-card"><div class="am-help-title">Журнал отладки</div>
+        <section class="am-card"><div class="am-help-title">Журнал текущего чата</div>
             <div class="am-help-text">Файл для разработчика: версии, настройки, модели, ход чтений и ошибки. Список ваших расширений в него не попадает. Ключи, ссылки и названия профилей из него удаляются, имена заменяются на {{char}} и {{user}}.</div>
             <label class="am-opt">
                 <input type="checkbox" data-am-detail${detail ? ' checked' : ''}>
@@ -265,15 +267,16 @@ export function helpHtml(size, detail, status = '') {
             </label>
             <div class="am-help-actions">
                 <button type="button" class="am-secondary" data-am="report">${icon('fa-file-arrow-down')}Скачать журнал</button>
-                <button type="button" class="am-secondary am-quiet" data-am="clear"${empty ? ' disabled' : ''}>${icon('fa-broom')}Очистить журнал</button>
+                <button type="button" class="am-secondary am-quiet" data-am="clear"${empty ? ' disabled' : ''}>${icon('fa-broom')}Очистить этот журнал</button>
+                <button type="button" class="am-secondary am-quiet" data-am="clear-all">Очистить все журналы</button>
             </div>
             <div class="am-help-meta" role="status">${status || (empty ? 'Журнал пуст' : `В журнале: записей ${size.notes}, чтений ${size.reads}`)}</div>
-            <div class="am-help-note">Чтобы в файле было только нужное, очистите журнал, повторите действие с ошибкой и скачайте файл.</div>
+            <div class="am-help-note">Журнал хранится в этом браузере. В отчёт входят только записи текущего чата. Очистка всех журналов удалит и старый общий журнал. Переписка и портреты сохранятся.</div>
         </section>
         <section class="am-card am-live">
             <div class="am-card-head"><div class="am-card-title">Ход работы</div><span class="am-hint am-live-count"></span></div>
             <div class="am-live-status" role="status"></div>
-            <div class="am-help-text">Всё, что Амортенция делает с открытия страницы: какие ответы читает и почему пропускает, запросы к помощнику и его ответы, что изменилось в памяти пары, какая заметка ушла основной модели, ошибки и что с ними делать. Свежее сверху; запись со стрелкой раскрывается.</div>
+            <div class="am-help-text">Здесь показаны события текущего чата, новые сверху. Нажми на строку со стрелкой, чтобы увидеть подробности.</div>
             <div class="am-live-list am-log-list" role="log" aria-live="polite"></div>
         </section>
     </div>`;
