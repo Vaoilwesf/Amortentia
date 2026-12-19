@@ -17,8 +17,10 @@ import { tagOk } from './core/language.js';
 import { readTag, tagRule, thinTags, thinTagsText } from './core/tag.js';
 import { failureOf, onReading, readReply, readingNow, repliesLeft, stopReading } from './core/reader.js';
 import { directActive } from './core/side.js';
+import { autoReader } from './core/auto-read.js';
 import { printOf, isOpening, isRead, lastBotIndex, lastReadBefore, pinsOf, recordOf, repliesSince, saveChat, stateAfter, stateBefore, stateNow } from './core/store.js';
-import { dropBlock, drawBlock, holdBlock, setBlockSource, watchChat } from './ui/block.js';
+import { BRAND_CHAT } from './ui/brand.js';
+import { syncBlockLayout, dropBlock, drawBlock, holdBlock, setBlockSource, watchChat } from './ui/block.js';
 import { mountDrawer } from './ui/settings.js';
 import { openWindow, refreshWindow, setWindowSource } from './ui/window.js';
 import { restyleToasts } from './ui/notify.js';
@@ -39,13 +41,7 @@ const RULE_DEPTH = 0;       // правило скрытой строки — в
 
 let genState = null;        // свайп и перегенерация пишут ответ заново — модель получает отношения ДО него
 let generating = false;
-let catchUp = false;         // чат перезагрузили во время ответа — дочитать, когда основная модель допишет
-
-/** Таверна сейчас пишет ответ (кнопка «стоп» видна) — флаг generating сбрасывается при смене чата, а это нет */
-function tavernBusy() {
-    const st = document.getElementById('mes_stop');
-    return !!st && getComputedStyle(st).display !== 'none';
-}
+const turn = autoReader();
 
 /** Обрывок: начало уже есть в предыдущем сообщении, а сам он короче — копия, оставшаяся от перезагрузки чата посреди ответа */
 function brokenCopy(i) {
@@ -54,20 +50,6 @@ function brokenCopy(i) {
     if (!msg || !prev) return false;
     const a = (msg.mes || '').trim(); const b = (prev.mes || '').trim();
     return a.length >= 40 && a.length < b.length && b.startsWith(a.slice(0, 120));
-}
-
-function catchUpRead() {
-    catchUp = false;
-    if (!isActive() || generating || tavernBusy()) { if (isActive()) catchUp = true; return; }
-    const i = lastBotIndex();
-    const msg = ctx().chat?.[i];
-    if (i < 0 || !msg || isRead(msg)) return;
-    if (brokenCopy(i)) {
-        log.warn(`ответ #${i} — обрывок предыдущего сообщения, не читаю`, 'чтение',
-            'Чат перезагрузили, пока основная модель писала ответ (так делают расширения, которые вставляют конспекты). Удалите обрывок и проверьте сообщение перед ним, затем перегенерируйте ответ.');
-        return;
-    }
-    readReply(i);        // сам проверит, пора ли
 }
 
 // #region Промпт основной модели
@@ -94,7 +76,7 @@ function inject() {
     let cue = '';
     const modLines = activeModules().map(m => {
         const line = call(m, 'inject', { state, stale, mod: modState(state, m), pins: pinsOf(m.id) }, '');
-        if (line && m.id === 'personality') cue = state.mods.personality.cue.code;
+        if (line && m.id === 'personality') cue = state.mods.personality.cue?.code || '';
         return names(line || '', cn, un);
     });
     // scan = false: лорбук не срабатывает на наши слова
@@ -232,17 +214,15 @@ function noteSent(type) {
 }
 
 function onGenerationEnded() {
-    if (catchUp) setTimeout(catchUpRead, 1500);
     if (!generating) return;
     generating = false;
-    pendingCue = null;
     genState = null;
     holdBlock(false);
     inject();
     scheduleRender();
 }
 
-function onMessageReceived(index) {
+function onMessageReceived(index, type) {
     if (!isActive()) return;
     log.event(`пришёл ответ #${index}`, 'событие');
     const msg = ctx().chat?.[index];
@@ -250,7 +230,6 @@ function onMessageReceived(index) {
         // Таверна дописала ответ не в то сообщение: чат перезагрузили, пока шёл ответ
         log.warn(`ответ пришёл в #${index}, а там сообщение собеседницы — чат перезагрузили посреди ответа`, 'событие',
             'Проверьте последние сообщения: текст ответа мог заменить её сообщение, а в конце остаться обрывок. Восстановите её сообщение и перегенерируйте ответ.');
-        catchUpRead();
     } else {
         if (msg && !msg.is_system && pendingCue?.chat === (ctx().getCurrentChatId?.() ?? ctx().chat)) {
             msg.extra ??= {};
@@ -258,7 +237,7 @@ function onMessageReceived(index) {
             msg.extra.amortentiaCue[(msg.swipe_id ?? 0) + ':' + printOf(msg.mes)] = pendingCue.code;
             pendingCue = null;
         }
-        readReply(index);
+        if (!brokenCopy(index) && turn.received(journalScope(), ctx().chat, index, type)) readReply(index);
     }
     scheduleRender();
 }
@@ -266,22 +245,20 @@ function onMessageReceived(index) {
 function onMessageEdited(index) {
     if (!isActive()) return;
     log.event(`сообщение #${index} отредактировано`, 'событие');
-    const msg = ctx().chat?.[index];
-    if (index === lastBotIndex() && msg && !isRead(msg)) readReply(index);
     inject();
     scheduleRender();
 }
 
-/** Чат открыли или перезагрузили (другие расширения перезагружают его, вставляя конспекты): прерванное чтение — догнать */
+/** Открытие чата восстанавливает только интерфейс. Не запрашиваем помощника. */
 let chatSeen = null;
 function onChatChanged() {
     const id = journalScope();
     // тот же чат перезагрузили (Mnema вставила конспект и т. п.): идущее чтение не обрываем — оно сверит текст само
     const reload = id != null && id === chatSeen;
     chatSeen = id;
+    turn.changed(id);
     if (isActive()) log.event(reload ? 'чат перезагружен (другим расширением или вручную)' : `открыт чат: ${shortName(ctx().name2)}`, 'событие');
     onChanged({ keepReading: reload });
-    setTimeout(catchUpRead, 1500);
 }
 
 function onChanged({ keepReading = false } = {}) {
@@ -303,7 +280,7 @@ function mountWand() {
     const box = document.createElement('div');
     box.className = 'extension_container interactable';
     box.innerHTML = `<div id="${ID}-wand" class="list-group-item flex-container flexGap5 interactable" tabindex="0" role="listitem" title="Отношения персонажа и тебя">
-        <div class="fa-solid fa-heart-pulse extensionsMenuExtensionButton"></div><span>${TITLE}</span></div>`;
+        <div class="extensionsMenuExtensionButton am-wand">${BRAND_CHAT}</div><span>${TITLE}</span></div>`;
     menu.append(box);
     box.firstElementChild.addEventListener('click', () => openWindow());
 }
@@ -337,7 +314,8 @@ function init() {
     const on = (evt, fn) => { if (evt) eventSource.on(evt, fn); };
     on(E.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
     on(E.GENERATION_ENDED, onGenerationEnded);
-    on(E.GENERATION_STOPPED, onGenerationEnded);
+    on(E.GENERATION_STOPPED, () => { turn.reset(); pendingCue = null; onGenerationEnded(); });
+    on(E.MESSAGE_SENT, index => { if (isActive() && !directActive()) turn.sent(journalScope(), ctx().chat, index); });
     on(E.MESSAGE_RECEIVED, onMessageReceived);
     on(E.MESSAGE_EDITED, onMessageEdited);
     on(E.MESSAGE_SWIPED, index => { if (isActive()) log.event(`свайп ответа #${index}: память берётся с того варианта, что на экране`, 'событие'); onChanged(); });
@@ -350,12 +328,17 @@ function init() {
     for (const evt of [E.CHARACTER_MESSAGE_RENDERED, E.USER_MESSAGE_RENDERED, E.MESSAGE_UPDATED, E.MORE_MESSAGES_LOADED]) on(evt, scheduleRender);
 
     watchInfluence(tab => openWindow(tab));
-    const SETTING = { personalityInfluence: 'влияние типов', personalityPercent: 'проценты на кольце', lang: 'язык', enabled: 'расширение', showBlock: 'инфоблок в чате', position: 'место инфоблока', profile: 'профиль помощника', every: 'как часто читает', depth: 'сколько сообщений помнит', modules: 'модули', reportDetail: 'подробный журнал', look: 'вид окна', notify: 'уведомления' };
+    const SETTING = { personalityPercent: 'проценты на кольце', lang: 'язык', enabled: 'расширение', showBlock: 'инфоблок в чате', position: 'место инфоблока', profile: 'профиль помощника', every: 'как часто читает', depth: 'сколько сообщений помнит', modules: 'модули', reportDetail: 'подробный журнал', layout: 'оформление', notify: 'уведомления' };
     onSettings(key => {
         const v = settings()[key];
         log.info(`${SETTING[key] || key}: ${key === 'modules' ? allModules().map(m => `${m.title} ${(v?.[m.id] ?? m.defaultOn ?? true) ? 'вкл' : 'выкл'}`).join(', ') : key === 'profile' ? (v === 'auto' ? 'текущий профиль таверны' : 'свой профиль') : typeof v === 'boolean' ? (v ? 'вкл' : 'выкл') : v}`, 'настройки');
-        if (key === 'enabled' && !settings().enabled) stopReading();
-        if (key === 'look') restyleToasts();
+        if (key === 'enabled' && !settings().enabled) { turn.reset(); pendingCue = null; stopReading(); }
+        if (key === 'layout') {
+            restyleToasts();
+            syncBlockLayout();
+            refreshWindow(key);
+            return;
+        }
         inject();
         renderAll();
     });

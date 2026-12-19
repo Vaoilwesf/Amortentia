@@ -106,7 +106,7 @@ const cut = (t, n) => { const s = clean(t); return s.length > n ? `${s.slice(0, 
 export function storyText(t) {
     return String(t || '')
         .replace(/<(backstage|thinking|think|analysis|reasoning|script|style|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
-        .replace(/\[(?:OOC|ООС)\s*\|[^\]]*\]/gi, ' ')
+        .replace(/\[(?:OOC|ООС|NYCHAST)\s*\|[^\]]*\]/gi, ' ')
         .replace(/\[(?:OOC|ООС)\s*:\s*([^\]]*)\]/gi, (_, x) => `(out of character: ${x.trim()})`)
         .replace(/^[ \t]*(?:OOC|ООС)\s*:\s*(.+)$/gim, (_, x) => `(out of character: ${x.trim()})`)
         .replace(/\n{3,}/g, '\n\n')
@@ -153,7 +153,7 @@ export async function gatherSources(upTo, depth = 10, newFrom = null, { full = t
     const msgs = c.chat.slice(0, upTo + 1).map((m, i) => (m && m.mes && (!m.is_system || isNew(i)) ? { ...m, i, mes: storyText(m.mes) } : null)).filter(m => m && m.mes).slice(-depth);
     const parts = [];
     const evidence = new Map();
-    const firstUser = types ? c.chat.findIndex(m => m?.is_user && !m.is_system) : -1;
+    const firstUser = types ? c.chat.findIndex(m => m?.is_user && !narr(m) && !m.extra?.isSmallSys) : -1;
     const encode = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('[NEW]', '&#91;NEW]');
     let total = 0;
     for (let k = msgs.length - 1; k >= 0; k--) {
@@ -257,7 +257,7 @@ export function hintFor(why) {
     if (/\b429\b|rate limit|quota|лимит запрос/i.test(w)) return 'у провайдера кончился лимит запросов: подождите или смените подключение';
     if (/\b5\d\d\b|bad gateway|unavailable|overloaded/i.test(w)) return 'сервер провайдера временно недоступен: повторите позже';
     if (/пустой ответ/i.test(w)) return 'модель ничего не вернула (иногда так срабатывает её фильтр): повторите или смените модель';
-    if (/отмен|abort/i.test(w)) return 'чтение прервано (чат перезагрузился, сменился или пошёл новый ответ) — это не ошибка, дочитаю сама';
+    if (/отмен|abort/i.test(w)) return 'чтение прервано (чат сменился или запрос остановлен). Можно запустить чтение вручную';
     return '';
 }
 

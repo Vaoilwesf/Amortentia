@@ -1,7 +1,6 @@
 /*
  * Уведомления Амортенции: что расширение изменило в памяти пары и что из этого дойдёт до ролевой, плюс сбои чтения.
- * Карточка в стиле окна — зеркальное дымчатое стекло с пепельно-розовым акцентом; в виде «тема таверны» —
- * цвета и размытие темы. Полоска внизу показывает, сколько карточке осталось; пока на неё смотрят
+ * Полоска внизу показывает, сколько карточке осталось; пока на неё смотрят
  * (мышь над ней или палец на ней), время стоит. Смахнуть в сторону — закрыть, нажать — открыть окно.
  * На ПК — справа сверху, на телефоне — под верхней панелью таверны во всю ширину.
  */
@@ -20,7 +19,8 @@ function host() {
         stack.className = 'am-toasts rl-root';
         stack.setAttribute('aria-live', 'polite');
     }
-    stack.classList.toggle('am-theme', settings().look === 'theme');
+    stack.classList.add('am-theme');
+    restyleToasts();
     if (!stack.isConnected) document.body.append(stack);
     return stack;
 }
@@ -121,7 +121,7 @@ export function toast({ title = TITLE, lines = [], why = '', icon: ic = 'fa-hear
     return { close: () => remove() };
 }
 
-/** Вид поменяли (Smoked Glass ↔ тема таверны) — открытые уведомления тоже */
+/** Применить оформление к уже открытым уведомлениям. */
 export function restyleToasts() {
-    stack?.classList.toggle('am-theme', settings().look === 'theme');
+    if (stack) stack.dataset.layout = settings().layout;
 }

@@ -2,15 +2,15 @@
  * Настройки — одна и та же форма в меню расширений (верхнее меню) и во вкладке «Настройки» окна из палочки.
  * Пока: включить, инфоблок в чате и где он, профиль помощника, как часто он читает и сколько сообщений помнит; ниже — модули.
  */
-import { ICON, ID, TITLE, esc, icon } from '../core/const.js';
-import { DEPTHS, EVERY, LANGUAGES, NOTIFY, POSITIONS, onSettings, setSetting, settings } from '../core/settings.js';
+import { ID, TITLE, esc, icon } from '../core/const.js';
+import { DEPTHS, EVERY, LANGUAGES, LAYOUTS, NOTIFY, POSITIONS, onSettings, setSetting, settings } from '../core/settings.js';
 import { allModules } from '../core/modules.js';
 import { listProfiles, resolveProfile, sendSide, reasonOf } from '../core/side.js';
 import { clearJournal, downloadReport } from '../core/report.js';
+import { BRAND } from './brand.js';
 
 const portraitSettings = [
-    ['personalityPercent', 'Показывать проценты', 'Кольцо появится у каждого героя, когда у него наберётся шесть сцен.'],
-    ['personalityInfluence', 'Влияние на отыгрыш', 'Только для персонажа бота. Персона остаётся за игроком.'],
+    ['personalityPercent', 'Показывать проценты', 'Распределение наблюдений по типам в портретах обоих героев.'],
 ];
 
 const langHint = 'Для инфоблока и новых заметок. Сохранённые записи остаются на прежнем языке.';
@@ -21,8 +21,46 @@ function langPicker(where, lang) {
     </div>`;
 }
 
-function syncLang(root, lang) {
-    root.querySelectorAll('[data-set="lang"]').forEach(el => { el.checked = el.value === lang; });
+// Миниатюры рисуются один раз. Фотографии и содержимое чата для настроек не нужны.
+const profile = '<path fill="currentColor" d="M0 56V51Q9 48 10 39L9 32C2 23 0 9 10 5C19 1 29 5 29 13L28 16L32 23L29 24Q30 26 28 27L28 32Q28 34 21 34L22 40Q23 45 34 51V56Z"/>';
+const columns = `<g transform="translate(83 7)" stroke="currentColor" stroke-width="2.5">
+    <path d="M0 0H19M0 15H29M0 36H24"/>
+    <path opacity=".45" d="M26 0H44M0 22H47M0 28H33M0 43H47M0 49H40"/>
+</g>`;
+const samples = {
+    pan: `<path fill="currentColor" opacity=".09" d="M0 0H140V38H0Z"/>
+        <g opacity=".7" transform="translate(9 -1) scale(.7)">${profile}</g>
+        <g opacity=".7" transform="translate(131 -1) scale(-.7 .7)">${profile}</g>
+        <text x="70" y="23" text-anchor="middle" fill="currentColor" font-family="AmPF, Georgia, serif" font-style="italic" font-size="17">&amp;</text>
+        <g stroke="currentColor" stroke-width="2.5"><path d="M38 18H55M85 18H102M9 49H39M77 49H101"/>
+        <path opacity=".45" d="M9 56H63M9 62H48M77 56H131M77 62H116"/></g>`,
+    cut: `<path fill="currentColor" opacity=".12" d="M0 0H72V70H0Z"/>
+        <g transform="translate(0 6)" opacity=".7">${profile}</g>
+        <g transform="translate(72 6) scale(-1 1)" opacity=".7">${profile}</g>
+        <path stroke="currentColor" stroke-width="3" d="M43 0L29 70"/>${columns}`,
+    focus: `<rect width="72" height="70" rx="6" fill="currentColor" opacity=".12"/>
+        <g opacity=".65" transform="translate(2 2) scale(1.1)">${profile}</g>
+        <rect x="43" y="30" width="23" height="26" rx="3" fill="currentColor" opacity=".25"/>
+        <g transform="translate(63 31) scale(-.46 .42)">${profile}</g>${columns}`,
+};
+
+function layoutPicker(where, current) {
+    return `<div class="am-layouts" role="radiogroup" aria-label="Оформление">
+        ${LAYOUTS.map(([id, name]) => `<label class="am-choice">
+            <input type="radio" name="am-layout-${where}" data-set="layout" value="${id}" ${current === id ? 'checked' : ''}>
+            <span class="am-sample">
+                <svg viewBox="0 0 140 70" width="140" height="70" aria-hidden="true" focusable="false">${samples[id]}</svg>
+                <span>${name}</span>
+            </span>
+        </label>`).join('')}
+    </div>`;
+}
+
+function syncPickers(root, s) {
+    root.querySelectorAll('[data-set="lang"], [data-set="layout"]').forEach(el => {
+        const checked = el.value === s[el.dataset.set];
+        if (el.checked !== checked) el.checked = checked;
+    });
 }
 
 export function formHtml(where) {
@@ -30,6 +68,8 @@ export function formHtml(where) {
     const p = `rl-${where}`;
     const mods = allModules();
     return `<div class="rl-form" data-where="${where}">
+        <div class="rl-set-title">${icon('fa-palette')}Оформление</div>
+        ${layoutPicker(where, s.layout)}
         <section class="rl-set-sec">
             <div class="rl-set-title">${icon('fa-sliders')}Основное</div>
             <label class="checkbox_label rl-check-label"><input type="checkbox" data-set="enabled" ${s.enabled ? 'checked' : ''}><span>Включить</span></label>
@@ -132,6 +172,7 @@ export function bindForm(root) {
         else if (el.dataset.set === 'reportDetail') setSetting('reportDetail', el.checked);
         else if (el.dataset.set === 'profile') setSetting('profile', el.value);
         else if (el.dataset.set === 'lang' && el.checked) setSetting('lang', el.value);
+        else if (el.dataset.set === 'layout' && el.checked) setSetting('layout', el.value);
         else if (el.dataset.mod) setSetting('modules', { ...settings().modules, [el.dataset.mod]: el.checked });
     });
     root.addEventListener('click', e => {
@@ -168,9 +209,12 @@ function syncHint(root) {
 }
 
 /** Привести уже открытую форму к текущим настройкам */
-export function syncForm(root) {
+export function syncForm(root, key) {
     const s = settings();
-    syncLang(root, s.lang);
+    const pane = root.querySelector('.rl-root');
+    if (pane && pane.dataset.layout !== s.layout) pane.dataset.layout = s.layout;
+    syncPickers(root, s);
+    if (key === 'layout') return;
     root.querySelectorAll('[data-pos]').forEach(b => { const on = b.dataset.pos === s.position; b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     root.querySelectorAll('[data-every]').forEach(b => { const on = Number(b.dataset.every) === Number(s.every); b.classList.toggle('rl-on', on); b.setAttribute('aria-checked', on); });
     syncHint(root);
@@ -210,6 +254,8 @@ export function winSettingsHtml() {
     const mods = allModules();
     const sel = (key, label, opts, cur) => `<select class="am-select" data-set="${key}" aria-label="${esc(label)}">${opts.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
     return `<div class="am-settings">
+        <div class="am-set-title">Оформление</div>
+        ${layoutPicker('window', s.layout)}
         <div class="am-set-title">Основное</div>
         <div class="am-card am-set-card">
             ${setRow('Включить расширение', 'Отношения, скрытые заметки для основной модели и чтения помощника.', toggle('enabled', !!s.enabled, 'Включить расширение'))}
@@ -248,6 +294,7 @@ export function bindWinSettings(root) {
         const key = el.dataset.set;
         if (key === 'profile') setSetting('profile', el.value);
         else if (key === 'lang' && el.checked) setSetting('lang', el.value);
+        else if (key === 'layout' && el.checked) setSetting('layout', el.value);
         else if (key === 'position') setSetting('position', el.value);
         else if (key === 'every') setSetting('every', Number(el.value));
         else if (key === 'depth') setSetting('depth', Number(el.value));
@@ -270,7 +317,7 @@ export function bindWinSettings(root) {
 export function syncWinSettings(root) {
     syncPortraitSettings(root, settings());
     const s = settings();
-    syncLang(root, s.lang);
+    syncPickers(root, s);
     root.querySelectorAll('[data-am-toggle]').forEach(t => {
         const key = t.dataset.amToggle;
         let on;
@@ -297,17 +344,17 @@ export function mountDrawer(openWindow) {
         box.insertAdjacentHTML('beforeend', `
             <div class="inline-drawer rl-drawer" id="${ID}-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>${icon(ICON)} ${esc(TITLE)}</b>
+                    <b>${BRAND} ${esc(TITLE)}</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
-                <div class="inline-drawer-content rl-root">
+                <div class="inline-drawer-content rl-root am-theme" data-layout="${settings().layout}">
                     ${formHtml('drawer')}
-                    <button type="button" class="menu_button rl-btn rl-wide" data-rl-set="open">${icon(ICON)}Открыть окно отношений</button>
+                    <button type="button" class="menu_button rl-btn rl-wide" data-rl-set="open">${BRAND}Открыть окно отношений</button>
                 </div>
             </div>`);
         const root = document.getElementById(`${ID}-drawer`);
         bindForm(root.querySelector('.rl-form'));
         root.querySelector('[data-rl-set="open"]').addEventListener('click', () => openWindow());
-        onSettings(() => syncForm(root));
+        onSettings(key => syncForm(root, key));
     }, 250);
 }

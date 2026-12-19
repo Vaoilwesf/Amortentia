@@ -1,25 +1,18 @@
-/*
- * Как выглядит память пары — дизайн Smoked Glass (концепт подруги), акценты пепельно-розовые.
- *   В чате — одна строка (lineHtml): точка, отношения, чувство, стрелка направления; нажатие открывает окно.
- *   В окне (windowHtml): «${t('Ваша пара', 'Your couple')}» — аватары, отношения и динамика; «Что между ними сейчас» и куда движутся;
- *   что чувствует он и что показала она; незавершённое и слабые места; события; панели модулей.
- *   Вкладка «Помощь» — helpHtml. Подпись и кнопка внизу окна — footOf.
- * Значки — только Font Awesome. Только строки HTML; кнопки помечены data-rl-act и ловятся в index.js.
- */
 import { TITLE, esc, icon } from '../core/const.js';
 import { BASIS, KINDS, SHIFTS, TRAITS } from '../core/engine.js';
 import { activeModules, call, modState } from '../core/modules.js';
 import { pinsOf } from '../core/store.js';
+import { cover, scene } from './scene.js';
+import { BRAND, BRAND_CHAT } from './brand.js';
 
 const language = lang => (ru, en) => lang === 'en' ? en : ru;
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
 const replies = n => (n % 10 === 1 && n % 100 !== 11 ? 'ответ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'ответа' : 'ответов');
-const SHIFT_ICON = { closer: ['am-up', 'fa-arrow-trend-up'], apart: ['am-down', 'fa-arrow-trend-down'], steady: ['am-flat', 'fa-arrow-right'], mixed: ['am-flat', 'fa-arrows-up-down'] };
 
 // #region Строка в чате
 
 /**
- * Инфоблок в чате — одна строка: точка, отношения, чувство, стрелка направления. Нажатие открывает окно.
+ * Инфоблок в чате — одна строка: флакон, отношения, чувство, стрелка направления. Нажатие открывает окно.
  * @param {object} st { reading, error, live }
  */
 export function lineHtml(state, st) {
@@ -37,57 +30,11 @@ export function lineHtml(state, st) {
     const shift = state.rel?.shift;
     const arrow = ready && (shift === 'closer' || shift === 'apart');
     return `<div class="rl-line" role="button" tabindex="0" data-rl-act="open" title="${t('Открыть окно отношений', 'Open relationship details')}">
-        <span class="rl-dot${dot}"></span>
+        <span class="rl-dot${dot}">${BRAND_CHAT}</span>
         <b class="rl-line-stage">${esc(cap(label))}</b>
         ${sub ? `<span class="rl-sep">·</span><span class="rl-line-sub">${esc(cap(sub))}</span>` : ''}
-        ${arrow ? `<span class="rl-trend ${shift === 'closer' ? 'rl-up' : 'rl-down'}" title="${cap(t(SHIFTS[shift].label, SHIFTS[shift].en))}">${icon(SHIFT_ICON[shift][1])}</span>` : ''}
+        ${arrow ? `<span class="rl-trend ${shift === 'closer' ? 'rl-up' : 'rl-down'}" title="${cap(t(SHIFTS[shift].label, SHIFTS[shift].en))}">${SHIFTS[shift].arrow}</span>` : ''}
     </div>`;
-}
-
-// #endregion
-
-// #region Пара
-
-function personHtml(p, side, t) {
-    return `<div class="am-person am-person-${side}">
-        <div class="am-avatar am-avatar-${side}">
-            ${p.avatar ? `<img src="${esc(p.avatar)}" alt="" decoding="async">` : ''}
-            <span class="am-avatar-empty"${p.avatar ? ' hidden' : ''}>${icon('fa-user')}</span>
-        </div>
-        <div class="am-person-name" title="${esc(p.name)}">${esc(p.name)}</div>
-        <div class="am-person-role">${side === 'char' ? t('персонаж', 'character') : t('персона', 'persona')}</div>
-    </div>`;
-}
-
-function pairHtml(state, st, who) {
-    const t = language(st.lang);
-    const ready = state.ready && !st.error;
-    let title = state.rel?.status || t('Пока не определились', 'Not defined yet'), sub = state.rel?.dynamic || '', bottom;
-    if (st.opening) { title = t('Ещё не начато', 'Not started yet'); sub = t('Ждём первого ответа персонажа', 'Waiting for the first character reply'); }
-    else if (st.reading && !state.ready) { title = t('Читаю…', 'Reading…'); sub = t('Помощник знакомится с историей', 'The helper is reading the story'); }
-    else if (st.error && !state.ready) { title = t('Нет ответа', 'No response'); sub = t('Помощник не ответил', 'The helper did not respond'); }
-    else if (!state.ready) { title = t('Пока пусто', 'Nothing yet'); sub = t('Появится после первого чтения', 'Available after the first reading'); }
-    if (ready) {
-        const shift = SHIFTS[state.rel.shift] ? state.rel.shift : 'steady';
-        const [cls, ic] = SHIFT_ICON[shift];
-        bottom = `<span class="am-pair-trend ${cls}">${icon(ic)}${cap(t(SHIFTS[shift].label, SHIFTS[shift].en))}</span>`;
-    } else {
-        bottom = `<span>${st.opening ? t('Приветствие не читается', 'The greeting is skipped') : st.reading ? t('Читаю карточку, персону и историю…', 'Reading the card, persona and story…') : t('Отношения ещё не прочитаны', 'Relationship not yet analyzed')}</span>`;
-    }
-    return `<section class="am-hero am-pair-hero${ready && state.rel.shift === 'apart' ? ' am-cold' : ''}" aria-label="${t('Пара и текущие отношения', 'Couple and current relationship')}">
-        <div class="am-pair-heading"><span class="am-eyebrow">${t('Ваша пара', 'Your couple')}</span><span class="am-pair-note">${t('Последнее чтение', 'Last reading')}</span></div>
-        <div class="am-pair-lineup">
-            ${personHtml(who.char, 'char', t)}
-            <div class="am-pair-link" aria-hidden="true"><span></span>${icon('fa-heart')}<span></span></div>
-            <div class="am-pair-center">
-                <div class="am-stage-label">${t('Текущие отношения', 'Relationship')}</div>
-                <div class="am-stage-name">${esc(cap(title))}</div>
-                ${sub ? `<div class="am-stage-sub">${esc(cap(sub))}</div>` : ''}
-            </div>
-            ${personHtml(who.user, 'user', t)}
-        </div>
-        <div class="am-pair-bottom">${bottom}</div>
-    </section>`;
 }
 
 // #endregion
@@ -98,38 +45,6 @@ const card = (title, hint, html, extra = '') => `<section class="am-card${extra 
     <div class="am-card-head"><div class="am-card-title">${title}</div>${hint ? `<span class="am-hint">${hint}</span>` : ''}</div>
     ${html}
 </section>`;
-const row = (label, text) => (text ? `<div class="am-row"><span>${label}</span><div>${esc(cap(text))}</div></div>` : '');
-
-function nowCard(state, t) {
-    const { summary, outlook } = state.rel;
-    return card(t('Что между ними сейчас', 'Where they stand'), state.last?.first ? t('Первое чтение', 'First reading') : t('По последним событиям', 'Based on recent events'), `
-        <div class="am-now-between">${summary ? esc(cap(summary)) : `<span class="am-empty">${t('Пока ничего определённого', 'Nothing definite yet')}</span>`}</div>
-        ${outlook ? `<div class="am-now-label am-now-label-2">${t('Куда движутся отношения', 'Where things are heading')}</div><div class="am-outlook">${esc(cap(outlook))}</div>` : ''}`, 'am-wide-card');
-}
-
-function himCard(state, st, name) {
-    const t = language(st.lang);
-    const live = st.live?.feeling ? st.live : null;
-    const feeling = live?.feeling || state.him.feeling;
-    const cause = live ? live.cause : state.him.cause;
-    // заголовок, крупная строка и подписи не повторяют одно слово: «чувствует» — только в заголовке
-    return card(t(`${esc(name)} сейчас`, `${esc(name)} now`), live ? t('Свежий ответ', 'Latest reply') : '', `
-        ${feeling ? `<div class="am-now-feeling">${esc(cap(feeling))}</div>` : ''}
-        ${cause ? `<div class="am-now-reason">${esc(cap(cause))}</div>` : ''}
-        ${feeling && (state.him.feels || state.him.wants || state.him.hides) ? '<div class="am-now-divider"></div>' : ''}
-        ${row(t('Если глубже', 'Underlying feelings'), state.him.feels)}
-        ${row(t('Хочет', 'Wants'), state.him.wants)}
-        ${row(t('Скрывает', 'Keeps to himself'), state.him.hides)}
-        ${live ? `<div class="am-now-foot">${t('Верхняя строка — из свежего ответа, ниже — с прошлого чтения помощника', 'The top line is from the latest reply. The rest is from the last reading.')}</div>` : ''}`, 'am-now-card');
-}
-
-function herCard(state, name, t) {
-    const shown = state.her.shown;
-    return card(t(`Что показала ${esc(name)}`, `What ${esc(name)} has shown`), '', `
-        ${shown ? `<div class="am-now-between">${esc(cap(shown))}</div>` : `<div class="am-now-feeling am-unknown">${t('Пока неясно', 'Not clear yet')}</div>`}
-        <div class="am-now-foot">${t('Только по её словам, поступкам и мыслям в тексте — без догадок', 'Only her words, actions and narrated thoughts. No assumptions.')}</div>`, 'am-now-card');
-}
-
 function openCard(state, names, t) {
     const whose = x => (x.who === 'her' ? names.user : x.who === 'both' ? t('общее', 'shared') : names.char);
     const item = x => {
@@ -186,9 +101,11 @@ function eventsCard(state, t) {
     return card(t('События', 'Events'), t('Свежие сверху', 'Newest first'), html, 'am-events');
 }
 
-function modulesHtml(state, open, lang, names, portraits = false) {
+function modulesHtml(state, open, lang, names, portraits = false, avatars = {}) {
+    // Пустая панель при первом открытии не должна добавлять модуль в сохранённую запись чата.
+    const preview = { ...state, mods: { ...state.mods } };
     const list = activeModules().filter(m => (m.id === 'personality') === portraits).map(m => {
-        const p = call(m, 'panel', { state, lang, names, mod: modState(state, m), pins: pinsOf(m.id) }, null);
+        const p = call(m, 'panel', { state: preview, lang, names, avatars, mod: modState(preview, m), pins: pinsOf(m.id) }, null);
         if (!p) return '';
         const isOpen = open?.has(m.id) ?? ['psychology', 'personality'].includes(m.id);
         return `<details class="am-card am-module" data-mod-panel="${esc(m.id)}"${isOpen ? ' open' : ''}>
@@ -210,28 +127,44 @@ function modulesHtml(state, open, lang, names, portraits = false) {
  * @param {object} who { char: { name, avatar }, user: { name, avatar } }
  * @param {Set|null} open какие панели модулей раскрыты (null — как по умолчанию)
  */
-export function windowHtml(state, st, who, open = null) {
+export function windowHtml(state, st, who, open = null, layout = 'pan', page = 'now') {
     const t = language(st.lang);
-    const hero = pairHtml(state, st, who);
+    const hero = cover(state, st, who, layout, t);
     const names = { char: who.char.name, user: who.user.name };
-    const modules = modulesHtml(state, open, st.lang, names, true);
-    if (st.opening) return `${hero}<div class="am-section-gap">${card(t('С чего начнётся', 'Getting started'), '', `<div class="am-card-text">${t('Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и запишет, что между ними.', 'Amortentia starts with the first reply to your message. The helper skips the greeting and reads the card, persona and story to understand the relationship.')}</div>`)}</div>${modules}`;
-    if (!state.ready) {
+    const modules = modulesHtml(state, open, st.lang, names, true, { char: who.char.avatar, user: who.user.avatar });
+    let now;
+    if (st.opening) now = `<div class="am-section-gap">${card(t('С чего начнётся', 'Getting started'), '', `<div class="am-card-text">${t('Амортенция начнёт с первого ответа персонажа на твоё сообщение: приветствие не читается. Помощник прочитает карточку, персону и историю и запишет, что между ними.', 'Amortentia starts with the first reply to your message. The helper skips the greeting and reads the card, persona and story to understand the relationship.')}</div>`)}</div>${modules}`;
+    else if (!state.ready) {
         const text = st.error ? `${t('Помощник не ответил', 'The helper did not respond')}: ${esc(st.error)}` : st.reading ? t('Помощник читает карточку, персону и историю. Это займёт немного времени.', 'The helper is reading the card, persona and story. This may take a moment.') : t('Последний ответ ещё не прочитан. Нажми «Прочитать сейчас» внизу.', 'The latest reply has not been read. Choose “Read now” below.');
-        return `${hero}<div class="am-section-gap">${card(st.error ? t('Что-то пошло не так', 'Something went wrong') : t('Первое чтение', 'First reading'), '', `<div class="am-card-text${st.error ? ' am-bad-text' : ''}">${text}</div>`)}</div>${modules}`;
+        now = `<div class="am-section-gap">${card(st.error ? t('Что-то пошло не так', 'Something went wrong') : t('Первое чтение', 'First reading'), '', `<div class="am-card-text${st.error ? ' am-bad-text' : ''}">${text}</div>`)}</div>${modules}`;
     }
-    return `${hero}
-        ${st.error ? `<div class="am-alert am-section-gap">${icon('fa-triangle-exclamation')}<span>${t('Последнее чтение не удалось', 'The last reading failed')}: ${esc(st.error)}. ${t('Ниже — прежняя память.', 'Previous notes are shown below.')}</span></div>` : ''}
-        <div class="am-section-gap">${nowCard(state, t)}</div>
-        ${modules}
-        <div class="am-two-cols am-section-gap">${himCard(state, st, who.char.name)}${herCard(state, who.user.name, t)}</div>
-        <div class="am-two-cols am-section-gap">${openCard(state, names, t)}${traitsCard(state, names, t)}</div>
-        <div class="am-section-gap">${eventsCard(state, t)}</div>
-        ${modulesHtml(state, open, st.lang, names)}`;
+    else {
+        const warning = st.error ? `<div class="am-alert">${icon('fa-triangle-exclamation')}<span>${t('Последнее чтение не удалось', 'The last reading failed')}: ${esc(st.error)}. ${t('Ниже — прежняя память.', 'Previous notes are shown below.')}</span></div>` : '';
+        now = warning + scene(state, st, names, layout, t) + modules;
+    }
+    const memory = state.ready ? `<div class="am-two-cols">${openCard(state, names, t)}${traitsCard(state, names, t)}</div>
+        <div class="am-section-gap">${eventsCard(state, t)}</div>${modulesHtml(state, open, st.lang, names)}`
+        : `<div class="am-empty">${t('Здесь появятся события, черты и незавершённые дела после первого чтения.', 'Events, traits and unfinished business will appear after the first reading.')}</div>`;
+    const tabs = [['now', layout === 'focus' ? t('Обзор','Overview') : t('Сейчас','Now'), now], ['memory', t('Память','Memory'), memory]];
+    return `${hero}<div class="am-reader">
+        <nav class="am-tabbar" role="tablist" aria-label="${t('Отношения', 'Relationship')}">
+        ${tabs.map(([id, label]) => `<button type="button" class="am-tab" id="am-tab-${id}" role="tab" aria-controls="am-page-${id}" data-page="${id}" aria-selected="${page === id}" tabindex="${page === id ? 0 : -1}">${label}</button>`).join('')}
+        </nav>
+        <div class="am-pages">${tabs.map(([id,, html]) => `<section role="tabpanel" id="am-page-${id}" aria-labelledby="am-tab-${id}" tabindex="0"${page === id ? '' : ' hidden'}>${html}</section>`).join('')}</div>
+    </div>`;
 }
 
 /** Окно без данных: расширение выключено, нет чата или групповой чат */
-export const emptyHtml = group => card('Отношения', '', `<div class="am-card-text">${group ? 'В групповых чатах отношения не ведутся: только персонаж и ты.' : 'Откройте чат с персонажем. Если расширение выключено — включите его во вкладке «Настройки».'}</div>`);
+export function emptyHtml(group, enabled = true) {
+    const title = group ? 'Групповой чат' : enabled ? 'Выбери персонажа' : 'Амортенция выключена';
+    const hint = group ? 'Портреты и память пары доступны в личном чате с персонажем.'
+        : enabled ? 'Открой чат с персонажем, чтобы увидеть ваши отношения и портреты.'
+            : 'Включи расширение в настройках, чтобы видеть ваши отношения и портреты.';
+    return `<section class="am-intro">${BRAND}<div class="am-intro-title">${title}</div>
+        <div class="am-intro-hint">${hint}</div>
+        ${!enabled && !group ? `<button type="button" class="am-secondary" data-am="settings">${icon('fa-sliders')}Открыть настройки</button>` : ''}
+    </section>`;
+}
 
 /** Подпись и кнопка внизу окна */
 export function footOf(v, tab) {

@@ -69,18 +69,24 @@ export function dropBlock() {
     blockAt = null;
 }
 
+/** Переключение вида не затрагивает разметку, фокус и состояние чтения. */
+export function syncBlockLayout(layout = settings().layout) {
+    if (block && block.dataset.layout !== layout) block.dataset.layout = layout;
+}
+
 /** Нарисовать блок у ответа index (обычно последний ответ бота) */
 export function drawBlock(index) {
     if (hold && index !== blockAt) return;
     const v = index >= 0 ? source?.(index) : null;
     const el = index >= 0 ? mesEl(index) : null;
-    if (!v || !settings().showBlock) { dropBlock(); return; }
+    const s = settings();
+    if (!v || !s.showBlock) { dropBlock(); return; }
     const html = lineHtml(v.state, v.st);
     if (!block) {
         block = document.createElement('div');
-        block.className = 'rl-ib rl-root';
+        block.className = 'rl-ib rl-root am-theme';
     }
-    block.classList.toggle('am-theme', settings().look === 'theme');
+    syncBlockLayout(s.layout);
     document.querySelectorAll('#chat .rl-ib').forEach(n => { if (n !== block) n.remove(); });
     if (block.innerHTML !== html) block.innerHTML = html;
     blockAt = index;

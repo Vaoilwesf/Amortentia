@@ -14,7 +14,7 @@ import { settings } from './settings.js';
 import { readExchanges, readHistory } from './reader.js';
 import { lastPrompts } from './prompt.js';
 import { isNarration, isOpening, lastBotIndex, lastReadBefore, pinsOf, recordOf, repliesSince, stateNow } from './store.js';
-import { profile } from '../modules/personality/model.js';
+import { decisionScenes, profile } from '../modules/personality/model.js';
 import { readTag } from './tag.js';
 
 // #region Чистка
@@ -120,8 +120,12 @@ function psyShape(m) {
 function typeShape(m, chat) {
     try {
         const pins = pinsOf('personality');
-        const count = actor => profile(m, actor, chat, pins).scenes.length;
-        return `типы личности: сцен в снимке ${m.scenes.length} · учтено у персонажа ${count('char')} · у персоны ${count('user')} · исключено сообщений ${Object.keys(pins.excluded || {}).length}`;
+        const describe = actor => {
+            const p = profile(m, actor, chat, pins);
+            const n = p.scenes.reduce((sum, s) => sum + s.choices.length, 0);
+            return `${p.scenes.length} (наблюдений ${n}, пересмотрено типов ${p.reviews.length}, обобщение ${p.pattern ? 'есть' : 'нет'})`;
+        };
+        return `типы личности: сцен в снимке ${decisionScenes(m, chat).length} · учтено у персонажа ${describe('char')} · у персоны ${describe('user')} · исключено сообщений ${Object.keys(pins.excluded || {}).length}`;
     } catch { return 'типы личности: не удалось разобрать снимок'; }
 }
 
@@ -142,7 +146,7 @@ export async function buildReport({ detail = settings().reportDetail } = {}) {
         `Версия расширения: ${VERSION} · SillyTavern: ${version}`,
         `Журнал: ${detail ? 'ПОДРОБНЫЙ — с историей чата и запросами к помощнику целиком' : 'обычный — без переписки, карточки, персоны и текста ответов помощника'}. Ключи, ссылки, адреса и названия профилей вырезаны, имена заменены на {{char}} и {{user}}.`,
         `Браузер: ${browserName()}`,
-        `Экран: ${innerWidth}×${innerHeight}, масштаб ${devicePixelRatio || 1}${matchMedia?.('(pointer: coarse)').matches ? ', сенсорный' : ''} · вид окна: ${s.look === 'theme' ? 'тема таверны' : 'Smoked Glass'}`,
+        `Экран: ${innerWidth}×${innerHeight}, масштаб ${devicePixelRatio || 1}${matchMedia?.('(pointer: coarse)').matches ? ', сенсорный' : ''} · вид окна: ${s.layout}`,
         '');
 
     add('[Настройки]',
